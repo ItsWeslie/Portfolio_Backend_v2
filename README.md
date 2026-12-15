@@ -2,7 +2,7 @@
 
 Spring Boot / Java 21 / Maven backend for Weslie Studio and WesMind.
 The Maven project lives in `portfolio/`. Phase 2.3 establishes PostgreSQL connection pooling and Flyway migration tracking.
-Business tables and API implementation follow in later phases.
+Phase 2.6 adds the initial domain models and schema; API implementation follows in later phases.
 
 ## Local configuration (PowerShell)
 
@@ -99,7 +99,7 @@ Do not edit a migration after it has been applied. Add V2, V3, etc. for changes.
 Clean and automatic baselining are disabled. If Flyway detects a non-empty schema
 without migration history, inspect the database and plan an explicit baseline
 rather than turning on automatic baseline or deleting data. The migration account
-needs sufficient schema privileges. Business tables arrive in Phase 2.6.
+needs sufficient schema privileges. V2__create_portfolio_schema.sql introduces the initial domain tables in Phase 2.6.
 
 ### Local verification
 
@@ -115,7 +115,7 @@ WHERE version = '1';
 ```
 
 Expect one successful V1 entry. Restart and confirm Flyway reports the schema is
-up to date. No domain tables are expected in this phase.
+up to date. V2 should also appear as a successful migration and the domain tables should exist.
 
 ## API response and error conventions (Phase 2.4)
 
