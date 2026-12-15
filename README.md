@@ -1,8 +1,8 @@
 # Portfolio Backend V2
 
 Spring Boot / Java 21 / Maven backend for Weslie Studio and WesMind.
-The Maven project lives in `portfolio/`. Phase 2.2 establishes configuration
-and module boundaries; no database migration or API implementation is included yet.
+The Maven project lives in `portfolio/`. Phase 2.3 establishes PostgreSQL connection pooling and Flyway migration tracking.
+Business tables and API implementation follow in later phases.
 
 ## Local configuration (PowerShell)
 
@@ -31,6 +31,53 @@ in later phases; do not introduce empty service/controller classes.
 
 ## Validation
 
-The generated context-load test requires a configured PostgreSQL database.
-Testcontainers remains deferred until Phase 2.7. Phase 2.3 will establish the
-Flyway migration and database integration. No framework version changes in 2.2.
+The generated context-load test requires a configured PostgreSQL database and
+may apply migrations during startup. Run tests against a dedicated test database,
+not the live/production database. Testcontainers remains deferred until Phase 2.7.
+
+## Amazon RDS development database
+
+Keep your existing DB_URL, DB_USERNAME and DB_PASSWORD in IntelliJ's local
+Run Configuration or the process environment. No AWS hostname, credentials or CA
+bundle are committed. For RDS, prefer a JDBC URL such as
+`jdbc:postgresql://YOUR_RDS_ENDPOINT:5432/portfolio?sslmode=verify-full&sslrootcert=C:/certs/global-bundle.pem`
+using the official AWS RDS CA bundle. Restrict access to your IP in the demo
+security group; use private networking and least-privilege accounts for production.
+Start a stopped RDS instance before starting the application.
+
+HikariCP defaults to at most five connections and one minimum idle connection
+per application instance. Override DB_POOL_MAX and DB_POOL_MIN as needed
+(0 <= min <= max); DB_POOL_CONNECTION_TIMEOUT is milliseconds. The pool timeout
+is for borrowing a connection, not a query execution deadline. Account for all
+application replicas when sizing the database connection limit.
+
+## Flyway
+
+Migration files live in `portfolio/src/main/resources/db/migration/`.
+V1__initialize_database.sql deliberately executes only SELECT 1, establishing
+versioned migration history without creating premature business tables.
+Flyway creates its schema history table automatically and runs pending migrations
+at application startup before Hibernate validates the mapped schema.
+
+Do not edit a migration after it has been applied. Add V2, V3, etc. for changes.
+Clean and automatic baselining are disabled. If Flyway detects a non-empty schema
+without migration history, inspect the database and plan an explicit baseline
+rather than turning on automatic baseline or deleting data. The migration account
+needs sufficient schema privileges. Business tables arrive in Phase 2.6.
+
+### Local verification
+
+From the repository root, switch to feature/backend-foundation and pull it.
+Start the app from portfolio/ using the existing environment settings.
+Check http://localhost:8080/actuator/health for status UP and inspect startup logs
+for successful Flyway migration. In the configured database schema, query:
+
+```sql
+SELECT version, description, success
+FROM flyway_schema_history
+WHERE version = '1';
+```
+
+Expect one successful V1 entry. Restart and confirm Flyway reports the schema is
+up to date. No domain tables are expected in this phase.
+
