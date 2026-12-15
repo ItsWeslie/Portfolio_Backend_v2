@@ -1,0 +1,26 @@
+package com.weslie.portfolio.api;
+
+public final class APIConstants {
+
+    private APIConstants() {}
+
+    private static final String API = "/api";
+    private static final String VERSION = "/v1";
+
+    public static final String BASE_URL = API + VERSION;
+    public static final String ADMIN = BASE_URL + "/admin";
+
+    // Public endpoints
+    public static final String PORTFOLIO = BASE_URL + "/portfolio";
+    public static final String PUBLIC_PROJECT = BASE_URL + "/projects";
+    public static final String PUBLIC_MEDIA = BASE_URL + "/media";
+    public static final String WESMIND = BASE_URL + "/wesmind";
+
+    // Admin endpoints
+    public static final String AUTH = ADMIN + "/auth";
+    public static final String PROJECT = ADMIN + "/projects";
+    public static final String TECHNOLOGY = ADMIN + "/technologies";
+    public static final String CERTIFICATION = ADMIN + "/certifications";
+    public static final String EDUCATION = ADMIN + "/education";
+    public static final String MEDIA = ADMIN + "/media";
+}

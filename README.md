@@ -154,3 +154,13 @@ Targeted MockMvc tests do not need PostgreSQL or Testcontainers. From portfolio/
 
 These tests use test-only fixture routes; no demo API endpoints are deployed.
 The generated full application context test still requires a dedicated test DB.
+
+## API endpoint paths (Phase 2.5.3)
+
+Use api/APIConstants.java for versioned base paths. Public endpoints use
+/api/v1 and administrative endpoints use /api/v1/admin. PUBLIC_PROJECT and
+PUBLIC_MEDIA distinguish public reads from the PROJECT and MEDIA admin paths.
+Keep short method-level paths such as /{id}, /login and /publish in controller
+annotations. Constants declare paths only; controllers and authorization are
+implemented in their respective phases. Public endpoints must expose only
+published content.
