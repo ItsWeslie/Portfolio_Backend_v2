@@ -81,3 +81,40 @@ WHERE version = '1';
 Expect one successful V1 entry. Restart and confirm Flyway reports the schema is
 up to date. No domain tables are expected in this phase.
 
+## API response and error conventions (Phase 2.4)
+
+Use ApiResponse.of(message, data) for successful JSON endpoints that need an
+envelope. Return the correct HTTP status using ResponseEntity (201 for creates,
+204 without a body for deletions). Public aggregate reads, downloads, Actuator
+and the existing WesMind {reply} contract need not use a success envelope.
+
+Throw ApiException with ErrorCode.NOT_FOUND, BAD_REQUEST or CONFLICT for expected
+business failures. Messages must be safe for public display. GlobalExceptionHandler
+normalizes MVC failures, body/parameter validation, malformed JSON, optimistic
+locking conflicts and unexpected exceptions. It preserves standard HTTP headers
+and returns the following shape:
+
+```json
+{
+  "status": 400,
+  "code": "VALIDATION_FAILED",
+  "message": "Request validation failed",
+  "fieldErrors": [{"field": "title", "message": "Title is required"}],
+  "requestId": "00000000-0000-0000-0000-000000000000"
+}
+```
+
+RequestIdFilter generates an identifier per request and sends X-Request-Id.
+Server-side 5xx logs include the ID and exception type without raw request values.
+Validation constraint messages must not interpolate confidential input. Errors
+before MVC dispatch (including future security filters) may use the framework's
+safe fallback; align authentication failures in Phase 3. Do not wrap responses
+automatically or return HTTP 200 for errors.
+
+Targeted MockMvc tests do not need PostgreSQL or Testcontainers. From portfolio/:
+```powershell
+.\mvnw.cmd "-Dtest=GlobalExceptionHandlerTest" test
+```
+
+These tests use test-only fixture routes; no demo API endpoints are deployed.
+The generated full application context test still requires a dedicated test DB.
