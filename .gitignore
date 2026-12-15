@@ -1,0 +1,6 @@
+# IDE and local secrets
+.idea/
+*.iml
+.env
+.env.*
+!.env.example

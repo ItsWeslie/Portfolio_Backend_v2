@@ -3,7 +3,13 @@ target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
-src/main/resources/application.properties
+# Local-only overrides (shared application.properties is tracked)
+src/main/resources/application-local.properties
+src/main/resources/application-local.yml
+src/main/resources/application-local.yaml
+.env
+.env.*
+!.env.example
 
 ### STS ###
 .apt_generated
