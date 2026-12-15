@@ -1,4 +1,4 @@
-package com.weslie.portfolio.dto;
+package com.weslie.portfolio.dto.api;
 
 import java.util.List;
 

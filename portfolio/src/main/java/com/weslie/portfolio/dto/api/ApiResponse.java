@@ -1,4 +1,4 @@
-package com.weslie.portfolio.dto;
+package com.weslie.portfolio.dto.api;
 
 /** Optional envelope for successful JSON API responses; HTTP status stays in the response. */
 public record ApiResponse<T>(String message, T data) {

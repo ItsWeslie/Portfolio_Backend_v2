@@ -22,12 +22,48 @@ application does not create the database. `application-local.properties` may be
 used for ignored overrides with the `local` Spring profile. Never store secrets
 in the tracked `application.properties`.
 
-## Module boundaries
+## Layered architecture (Phase 2.5)
 
-Content: profile, project, technology, education, certification, experience, resume.
-Platform: auth, media, publication, common. Intelligence: knowledge and wesmind.
-Package documentation records the intended responsibilities. Implementation follows
-in later phases; do not introduce empty service/controller classes.
+Inspired by Infyro Farm Connect. Use top-level packages by responsibility;
+introduce feature-specific subpackages only as the code grows.
+
+```text
+com.weslie.portfolio
+├── api
+├── config
+├── controller
+├── dto
+│   └── api
+├── enums
+├── exception
+├── mapper
+├── model
+├── repository
+├── security
+├── service
+├── strategy
+├── validation
+└── PortfolioApplication.java
+```
+
+Models are independent JPA classes with Long identity IDs, Lombok where useful,
+and Hibernate CreationTimestamp/UpdateTimestamp on Instant audit fields.
+Do not create base or versioned entity superclasses. Use Flyway BIGINT identity
+columns and UTC timestamps in future migrations. Add an explicit Version field
+only where concurrency requirements justify it.
+
+Use request records with Jakarta validation, explicit mappers, concrete services
+with transactional boundaries, and Spring Data repositories named ProjectRepo
+and similar. Controllers own HTTP status and service methods return business
+results. Use concise names such as create, update, getById and getAll.
+Introduce strategy/factory patterns only where interchangeable implementations
+are required. Package-info files document the intended layout; no placeholder
+controllers, services or domain models are introduced by this restructuring.
+
+Existing API error and success contracts remain unchanged; shared response DTOs
+live in dto/api and exception handling in exception. RequestIdFilter remains in
+config. Existing business phases and publication/RAG requirements remain intact;
+future schema definitions will use Long IDs consistently.
 
 ## Validation
 

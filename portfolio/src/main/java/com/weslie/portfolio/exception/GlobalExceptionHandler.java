@@ -1,7 +1,7 @@
 package com.weslie.portfolio.exception;
 
-import com.weslie.portfolio.dto.ApiError;
-import com.weslie.portfolio.dto.ValidationError;
+import com.weslie.portfolio.dto.api.ApiError;
+import com.weslie.portfolio.dto.api.ValidationError;
 import com.weslie.portfolio.config.RequestIdFilter;
 
 import java.util.ArrayList;
