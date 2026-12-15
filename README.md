@@ -175,3 +175,17 @@ needed. The existing validation error handler returns field-level errors for
 invalid DTOs. No HTTP requests or DNS lookups are performed by the validator.
 This is syntax validation, not a destination allowlist or SSRF protection;
 future server-side fetching requires separate network security checks.
+
+### URL validation tests (Phase 2.5.5)
+
+UrlValidatorTest covers five valid URLs, nine invalid URLs, null values,
+record DTO validation, the default constraint message and field path, and
+composition with @NotBlank for required URLs. The Jakarta validator factory
+is closed after the tests. Neither Spring Boot startup nor PostgreSQL is needed.
+
+From portfolio/:
+
+```powershell
+.\mvnw.cmd "-Dtest=UrlValidatorTest" test
+.\mvnw.cmd "-Dtest=UrlValidatorTest,GlobalExceptionHandlerTest" test
+```
