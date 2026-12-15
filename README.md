@@ -164,3 +164,14 @@ Keep short method-level paths such as /{id}, /login and /publish in controller
 annotations. Constants declare paths only; controllers and authorization are
 implemented in their respective phases. Public endpoints must expose only
 published content.
+
+## URL validation (Phase 2.5.4)
+
+Use validation/ValidUrl on external URL fields in request DTOs. The validator
+accepts syntactically valid HTTPS URIs with a host and no embedded user
+credentials. Null is allowed for optional URLs; empty strings are invalid.
+Combine with @NotBlank for required URLs and use @Size when a length limit is
+needed. The existing validation error handler returns field-level errors for
+invalid DTOs. No HTTP requests or DNS lookups are performed by the validator.
+This is syntax validation, not a destination allowlist or SSRF protection;
+future server-side fetching requires separate network security checks.
