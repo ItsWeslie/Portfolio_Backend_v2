@@ -1,0 +1,56 @@
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: portfolio
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: portfolio/pom.xml
+
+      - name: Check Docker
+        run: docker info
+
+      - name: Build and test
+        run: mvn -B -ntp clean verify
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: portfolio/target/surefire-reports/
+          if-no-files-found: ignore
+
+      - name: Upload backend JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-backend
+          path: portfolio/target/*.jar
+          if-no-files-found: error
