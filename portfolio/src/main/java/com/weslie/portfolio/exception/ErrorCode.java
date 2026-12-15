@@ -1,8 +1,7 @@
-package com.weslie.portfolio.common.exception;
+package com.weslie.portfolio.exception;
 
 import org.springframework.http.HttpStatus;
 
-/** Stable business error codes. Extend as actual module requirements arise. */
 public enum ErrorCode {
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "Invalid request"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),

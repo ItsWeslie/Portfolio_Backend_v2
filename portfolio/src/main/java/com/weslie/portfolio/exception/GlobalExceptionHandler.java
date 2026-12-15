@@ -1,15 +1,14 @@
-package com.weslie.portfolio.common.exception;
+package com.weslie.portfolio.exception;
 
-import com.weslie.portfolio.common.response.ApiError;
-import com.weslie.portfolio.common.response.ValidationError;
-import com.weslie.portfolio.common.web.RequestIdFilter;
+import com.weslie.portfolio.dto.ApiError;
+import com.weslie.portfolio.dto.ValidationError;
+import com.weslie.portfolio.config.RequestIdFilter;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
@@ -30,9 +29,8 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
+@Slf4j
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Object> handleBusiness(ApiException ex, WebRequest request) {
@@ -42,24 +40,37 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ResponseEntity<Object> handleConflict(OptimisticLockingFailureException ex, WebRequest request) {
-        return respond(ex, HttpStatus.CONFLICT, "CONFLICT",
+        return respond(
+                ex,
+                HttpStatus.CONFLICT,
+                "CONFLICT",
                 "The resource has changed. Refresh it and try again.",
-                List.of(), new HttpHeaders(), request);
+                List.of(),
+                new HttpHeaders(),
+                request);
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleUnexpected(Exception ex, WebRequest request) {
-        return handleExceptionInternal(ex, null, new HttpHeaders(), HttpStatus.INTERNAL_SERVER_ERROR, request);
+        return handleExceptionInternal(
+                ex,
+                null,
+                new HttpHeaders(),
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                request);
     }
 
     @Override
-    protected ResponseEntity<Object> handleExceptionInternal(
-            Exception ex, Object body, HttpHeaders headers,
-            HttpStatusCode status, WebRequest request) {
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex,
+                                                             Object body, HttpHeaders headers,
+                                                             HttpStatusCode status, WebRequest request) {
 
         // Do not expose internal exception messages, rejected values or stack traces.
         if (status.is5xxServerError()) {
-            return respond(ex, status, status.value() == 500 ? "INTERNAL_SERVER_ERROR" : statusCode(status),
+            return respond(
+                    ex,
+                    status,
+                    status.value() == 500 ? "INTERNAL_SERVER_ERROR" : statusCode(status),
                     status.value() == 500 ? "An unexpected error occurred" : "The service could not complete the request",
                     List.of(), headers, request);
         }

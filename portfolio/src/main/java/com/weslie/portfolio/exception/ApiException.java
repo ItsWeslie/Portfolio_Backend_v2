@@ -1,8 +1,7 @@
-package com.weslie.portfolio.common.exception;
+package com.weslie.portfolio.exception;
 
 import java.util.Objects;
 
-/** Business failure with an explicitly client-safe message. */
 public class ApiException extends RuntimeException {
 
     private final ErrorCode code;

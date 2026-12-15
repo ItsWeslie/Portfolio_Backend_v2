@@ -1,4 +1,4 @@
-package com.weslie.portfolio.common.response;
+package com.weslie.portfolio.dto;
 
 import java.util.List;
 

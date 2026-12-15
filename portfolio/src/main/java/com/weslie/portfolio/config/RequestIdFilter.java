@@ -1,4 +1,4 @@
-package com.weslie.portfolio.common.web;
+package com.weslie.portfolio.config;
 
 import java.io.IOException;
 import java.util.UUID;
