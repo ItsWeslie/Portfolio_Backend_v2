@@ -27,6 +27,7 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
@@ -107,6 +108,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (ex instanceof HttpMessageNotReadableException) {
             return respond(ex, status, "MALFORMED_JSON", "Request body is missing or invalid",
                     List.of(), headers, request);
+        }
+
+        if (ex instanceof MissingServletRequestPartException missing) {
+            return respond(ex, status, "MISSING_PART", "Required multipart field is missing",
+                    List.of(new ValidationError(missing.getRequestPartName(), "Required")), headers, request);
         }
 
         if (ex instanceof MissingServletRequestParameterException missing) {

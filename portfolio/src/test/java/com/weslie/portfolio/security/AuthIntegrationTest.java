@@ -4,10 +4,12 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.weslie.portfolio.config.AdminBootstrap;
 import com.weslie.portfolio.config.RequestIdFilter;
 import com.weslie.portfolio.config.TestContainerConfig;
-import com.weslie.portfolio.validation.FileValidator;
+import com.weslie.portfolio.enums.MediaStatus;
+import com.weslie.portfolio.repository.MediaAssetRepo;
 import io.github.bucket4j.Bucket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,9 +28,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -38,6 +38,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "studio.allowed-origins=https://studio.example.org",
         "server.servlet.session.cookie.secure=true",
         "spring.session.timeout=30m",
+        "studio.storage.provider=local",
         "spring.servlet.multipart.max-file-size=1KB",
         "spring.servlet.multipart.max-request-size=2KB"
 })
@@ -57,6 +61,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class AuthIntegrationTest {
 
     private static final String EMAIL = "admin@example.org";
+    private static final String PDF = "%PDF-1.7\n%%EOF";
+
+    @TempDir
+    static Path temp;
     private static final String PASSWORD = UUID.randomUUID().toString();
     private static final HttpClient CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
@@ -64,6 +72,7 @@ class AuthIntegrationTest {
     static void bootstrapCredentials(DynamicPropertyRegistry registry) {
         registry.add("studio.bootstrap.email", () -> "  ADMIN@EXAMPLE.ORG  ");
         registry.add("studio.bootstrap.password", () -> PASSWORD);
+        registry.add("studio.storage.local-directory", () -> storageDirectory().toString());
     }
 
     @Value("${local.server.port}")
@@ -80,16 +89,24 @@ class AuthIntegrationTest {
     private LoadingCache<String, Bucket> loginBuckets;
     @Autowired
     private SessionRepository<?> sessions;
+    @Autowired
+    private MediaAssetRepo assets;
 
     private String cookie;
     private String token;
 
     @BeforeEach
-    void reset() {
+    void reset() throws IOException {
         assertEquals("portfolio_test", jdbc.queryForObject("SELECT current_database()", String.class));
         jdbc.update("DELETE FROM spring_session");
         assertEquals(1, jdbc.update("UPDATE admins SET enabled = TRUE WHERE email = ?", EMAIL));
         loginBuckets.invalidateAll();
+        jdbc.update("DELETE FROM media_assets");
+        try (var files = Files.list(storageDirectory())) {
+            for (Path file : files.toList()) {
+                Files.delete(file);
+            }
+        }
     }
 
     @Test
@@ -170,24 +187,122 @@ class AuthIntegrationTest {
         assertError(get(AUTH + "/me"), 403, "FORBIDDEN");
         assertError(get(MEDIA + "/storage/check"), 403, "FORBIDDEN");
         assertError(post(PROJECT, "{}"), 403, "FORBIDDEN");
+        assertError(multipart(PDF), 403, "FORBIDDEN");
+        assertNoMedia();
     }
 
     @Test
     void multipartValidationAndServletLimitsUseStandardErrors() throws Exception {
         signIn();
         refreshCsrf();
-        assertEquals(200, multipart("%PDF-1.7\n%%EOF").statusCode());
+        assertError(multipart(null), 400, "MISSING_PART");
         assertError(multipart("<html>wrong format</html>"), 400, "INVALID_FILE");
         assertError(multipart("%PDF-1.7\n" + "x".repeat(1024)), 413, "FILE_TOO_LARGE");
         assertError(multipart("%PDF-1.7\n" + "x".repeat(2048)), 413, "FILE_TOO_LARGE");
+        assertNoMedia();
     }
 
     @Test
-    void storageCheckRequiresAdminAndWorksWithoutLiveCredentials() throws Exception {
+    void storageCheckRequiresAdminAndReportsActiveProvider() throws Exception {
         assertError(get(MEDIA + "/storage/check"), 401, "UNAUTHORIZED");
         signIn();
-        assertError(get(MEDIA + "/storage/check"), 503, "STORAGE_NOT_CONFIGURED");
+        var result = get(MEDIA + "/storage/check");
+        assertEquals(200, result.statusCode(), result.body());
+        assertEquals("local", mapper.readTree(result.body()).get("provider").asString());
+        assertTrue(mapper.readTree(result.body()).get("connected").asBoolean());
         assertEquals(200, get("/actuator/health").statusCode());
+    }
+
+    @Test
+    void uploadRequiresAuthenticatedAdminAndFreshCsrf() throws Exception {
+        refreshCsrf();
+        assertError(multipart(PDF), 401, "UNAUTHORIZED");
+        signIn();
+        // Login replaced the pre-authentication CSRF token.
+        assertError(multipart(PDF), 403, "FORBIDDEN");
+        assertNoMedia();
+    }
+
+    @Test
+    void uploadStoresBytesAndCommitsPrivateMetadataWithUniqueKeys() throws Exception {
+        signIn();
+        refreshCsrf();
+        long first = assertSuccessfulUpload(multipart(PDF));
+        long second = assertSuccessfulUpload(multipart(PDF));
+        assertNotEquals(first, second);
+
+        String firstKey = jdbc.queryForObject("SELECT object_key FROM media_assets WHERE id = ?", String.class, first);
+        String secondKey = jdbc.queryForObject("SELECT object_key FROM media_assets WHERE id = ?", String.class, second);
+        assertNotEquals(firstKey, secondKey);
+        assertEquals(2, assets.count());
+
+        // A late failure transition must not invalidate a completed upload.
+        assertEquals(0, assets.transition(first, MediaStatus.PENDING, MediaStatus.FAILED, Instant.now()));
+        assertEquals(MediaStatus.READY, assets.findById(first).orElseThrow().getStatus());
+        try (var files = Files.list(storageDirectory())) {
+            assertEquals(2, files.count());
+        }
+    }
+
+    @Test
+    void storageFailureLeavesOnlyFailedPrivateMetadata() throws Exception {
+        signIn();
+        refreshCsrf();
+        Path directory = storageDirectory();
+        Files.delete(directory);
+        Files.writeString(directory, "test-only storage fault");
+        try {
+            assertError(multipart(PDF), 503, "STORAGE_UNAVAILABLE");
+            var failed = assets.findAll();
+            assertEquals(1, failed.size());
+            assertEquals(MediaStatus.FAILED, failed.getFirst().getStatus());
+            assertEquals("PRIVATE", failed.getFirst().getVisibility().name());
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM media_assets WHERE status = 'READY'", Integer.class));
+            assertDoesNotThrow(() -> UUID.fromString(failed.getFirst().getObjectKey()));
+        } finally {
+            Files.delete(directory);
+            Files.createDirectory(directory);
+        }
+    }
+
+    private long assertSuccessfulUpload(HttpResponse<String> result) throws IOException {
+        assertEquals(201, result.statusCode(), result.body());
+        var data = mapper.readTree(result.body());
+        long id = data.get("id").asLong();
+        assertTrue(id > 0);
+        assertEquals("resume.pdf", data.get("fileName").asString());
+        assertEquals("application/pdf", data.get("contentType").asString());
+        assertEquals(PDF.getBytes(StandardCharsets.UTF_8).length, data.get("fileSize").asLong());
+        assertEquals("READY", data.get("status").asString());
+        assertEquals("PRIVATE", data.get("visibility").asString());
+        assertTrue(data.path("objectKey").isMissingNode());
+        assertTrue(data.path("url").isMissingNode());
+        assertTrue(result.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+
+        var asset = assets.findById(id).orElseThrow();
+        assertEquals("resume.pdf", asset.getFileName());
+        assertEquals("application/pdf", asset.getContentType());
+        assertEquals(PDF.getBytes(StandardCharsets.UTF_8).length, asset.getFileSize().longValue());
+        assertEquals(MediaStatus.READY, asset.getStatus());
+        assertEquals("PRIVATE", asset.getVisibility().name());
+        assertNotNull(asset.getCreatedAt());
+        assertNotNull(asset.getUpdatedAt());
+        String key = asset.getObjectKey();
+        assertEquals(UUID.fromString(key).toString(), key);
+        assertFalse(result.body().contains(key));
+        assertArrayEquals(PDF.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storageDirectory().resolve(key)));
+        return id;
+    }
+
+    private static Path storageDirectory() {
+        return temp.resolve("media");
+    }
+
+    private void assertNoMedia() throws IOException {
+        assertEquals(0, assets.count());
+        try (var files = Files.list(storageDirectory())) {
+            assertEquals(0, files.count());
+        }
     }
 
     // Keep the same enabled account, session and CSRF token to isolate the role check.
@@ -344,11 +459,17 @@ class AuthIntegrationTest {
 
     private HttpResponse<String> multipart(String contents) throws Exception {
         String boundary = UUID.randomUUID().toString();
+        // Even an explicit visibility field cannot publish a new asset.
         String body = "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"file\"; filename=\"resume.pdf\"\r\n"
-                + "Content-Type: application/pdf\r\n\r\n"
-                + contents + "\r\n--" + boundary + "--\r\n";
-        return send(request(MEDIA + "/validation-fixture")
+                + "Content-Disposition: form-data; name=\"visibility\"\r\n\r\nPUBLIC\r\n";
+        if (contents != null) {
+            body += "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"resume.pdf\"\r\n"
+                    + "Content-Type: application/pdf\r\n\r\n"
+                    + contents + "\r\n";
+        }
+        body += "--" + boundary + "--\r\n";
+        return send(request(MEDIA + "/uploads")
                 .header("Cookie", cookie)
                 .header("X-CSRF-TOKEN", token)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
@@ -359,17 +480,10 @@ class AuthIntegrationTest {
         return CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    // Test-only routes. The actual upload, content and chat APIs belong to later phases.
+    // Test-only routes. Content and chat APIs belong to later phases.
     @TestComponent
     @RestController
     static class Routes {
-        @Autowired
-        private FileValidator validator;
-
-        @PostMapping(value = MEDIA + "/validation-fixture", consumes = "multipart/form-data")
-        void validate(@RequestPart("file") MultipartFile file) {
-            validator.validate(file);
-        }
 
         @GetMapping({PORTFOLIO, PUBLIC_PROJECT + "/{slug}", PUBLIC_MEDIA + "/{id}"})
         String read() {

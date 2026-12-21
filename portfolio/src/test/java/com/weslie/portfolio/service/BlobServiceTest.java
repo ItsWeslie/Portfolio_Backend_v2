@@ -60,7 +60,7 @@ class BlobServiceTest {
 
     private MockMvc mvc(String credential) {
         var service = new BlobService(new VercelBlobStrategy(client, credential), new FileValidator("10MB"));
-        return MockMvcBuilders.standaloneSetup(new MediaController(service))
+        return MockMvcBuilders.standaloneSetup(new MediaController(service, mock(MediaService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

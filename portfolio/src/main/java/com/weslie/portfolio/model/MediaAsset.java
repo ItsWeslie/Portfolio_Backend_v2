@@ -1,5 +1,7 @@
 package com.weslie.portfolio.model;
 
+import com.weslie.portfolio.enums.MediaStatus;
+import com.weslie.portfolio.enums.MediaVisibility;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -33,11 +35,13 @@ public class MediaAsset {
     @Column(name = "file_size", nullable = false)
     private Long fileSize;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 40)
-    private String status;
+    private MediaStatus status;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "visibility", nullable = false, length = 40)
-    private String visibility;
+    private MediaVisibility visibility;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
