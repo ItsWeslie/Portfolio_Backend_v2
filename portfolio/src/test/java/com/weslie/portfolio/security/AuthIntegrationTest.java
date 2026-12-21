@@ -163,7 +163,16 @@ class AuthIntegrationTest {
         refreshCsrf();
         replaceRole(sessions);
         assertError(get(AUTH + "/me"), 403, "FORBIDDEN");
+        assertError(get(MEDIA + "/storage/check"), 403, "FORBIDDEN");
         assertError(post(PROJECT, "{}"), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void storageCheckRequiresAdminAndWorksWithoutLiveCredentials() throws Exception {
+        assertError(get(MEDIA + "/storage/check"), 401, "UNAUTHORIZED");
+        signIn();
+        assertError(get(MEDIA + "/storage/check"), 503, "STORAGE_NOT_CONFIGURED");
+        assertEquals(200, get("/actuator/health").statusCode());
     }
 
     // Keep the same enabled account, session and CSRF token to isolate the role check.
