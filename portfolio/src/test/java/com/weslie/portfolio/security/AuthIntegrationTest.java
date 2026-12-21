@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.weslie.portfolio.config.AdminBootstrap;
 import com.weslie.portfolio.config.RequestIdFilter;
 import com.weslie.portfolio.config.TestContainerConfig;
+import com.weslie.portfolio.validation.FileValidator;
 import io.github.bucket4j.Bucket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -45,7 +48,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "studio.allowed-origins=https://studio.example.org",
         "server.servlet.session.cookie.secure=true",
-        "spring.session.timeout=30m"
+        "spring.session.timeout=30m",
+        "spring.servlet.multipart.max-file-size=1KB",
+        "spring.servlet.multipart.max-request-size=2KB"
 })
 @ActiveProfiles("test")
 @Import({TestContainerConfig.class, AuthIntegrationTest.Routes.class})
@@ -165,6 +170,16 @@ class AuthIntegrationTest {
         assertError(get(AUTH + "/me"), 403, "FORBIDDEN");
         assertError(get(MEDIA + "/storage/check"), 403, "FORBIDDEN");
         assertError(post(PROJECT, "{}"), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void multipartValidationAndServletLimitsUseStandardErrors() throws Exception {
+        signIn();
+        refreshCsrf();
+        assertEquals(200, multipart("%PDF-1.7\n%%EOF").statusCode());
+        assertError(multipart("<html>wrong format</html>"), 400, "INVALID_FILE");
+        assertError(multipart("%PDF-1.7\n" + "x".repeat(1024)), 413, "FILE_TOO_LARGE");
+        assertError(multipart("%PDF-1.7\n" + "x".repeat(2048)), 413, "FILE_TOO_LARGE");
     }
 
     @Test
@@ -327,14 +342,35 @@ class AuthIntegrationTest {
         return send(request.POST(HttpRequest.BodyPublishers.ofString(body)));
     }
 
+    private HttpResponse<String> multipart(String contents) throws Exception {
+        String boundary = UUID.randomUUID().toString();
+        String body = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"resume.pdf\"\r\n"
+                + "Content-Type: application/pdf\r\n\r\n"
+                + contents + "\r\n--" + boundary + "--\r\n";
+        return send(request(MEDIA + "/validation-fixture")
+                .header("Cookie", cookie)
+                .header("X-CSRF-TOKEN", token)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(body)));
+    }
+
     private HttpResponse<String> send(HttpRequest.Builder builder) throws IOException, InterruptedException {
         return CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    // Only test authorization here. Content and chat implementations belong to later phases.
+    // Test-only routes. The actual upload, content and chat APIs belong to later phases.
     @TestComponent
     @RestController
     static class Routes {
+        @Autowired
+        private FileValidator validator;
+
+        @PostMapping(value = MEDIA + "/validation-fixture", consumes = "multipart/form-data")
+        void validate(@RequestPart("file") MultipartFile file) {
+            validator.validate(file);
+        }
+
         @GetMapping({PORTFOLIO, PUBLIC_PROJECT + "/{slug}", PUBLIC_MEDIA + "/{id}"})
         String read() {
             return "OK";

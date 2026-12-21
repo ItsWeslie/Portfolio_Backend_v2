@@ -1,13 +1,14 @@
 package com.weslie.portfolio.service;
 
 import com.weslie.portfolio.dto.media.StorageStatus;
+import com.weslie.portfolio.dto.media.UploadedFile;
 import com.weslie.portfolio.exception.ApiException;
 import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.strategy.StorageStrategy;
+import com.weslie.portfolio.validation.FileValidator;
 import lombok.RequiredArgsConstructor;
-import org.springframework.core.io.Resource;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.OutputStream;
 import java.util.UUID;
@@ -17,16 +18,19 @@ import java.util.UUID;
 public class BlobService {
 
     private final StorageStrategy storage;
+    private final FileValidator fileValidator;
 
     public StorageStatus check() {
         storage.check();
         return new StorageStatus(storage.provider(), true);
     }
 
-    public String upload(Resource content, MediaType type) {
+    public UploadedFile upload(MultipartFile file) {
+        var metadata = fileValidator.validate(file);
         UUID key = UUID.randomUUID();
-        storage.upload(key, content, type);
-        return key.toString();
+        storage.upload(key, file.getResource(), metadata.contentType());
+        return new UploadedFile(key.toString(), metadata.fileName(),
+                metadata.contentType().toString(), metadata.fileSize());
     }
 
     public void download(String objectKey, OutputStream output) {

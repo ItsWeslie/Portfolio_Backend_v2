@@ -5,6 +5,7 @@ import com.weslie.portfolio.exception.ApiException;
 import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.service.BlobService;
 import com.weslie.portfolio.strategy.StorageStrategy;
+import com.weslie.portfolio.validation.FileValidator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -17,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class BlobConfigTest {
 
     private final ApplicationContextRunner context = new ApplicationContextRunner()
-            .withUserConfiguration(BlobConfig.class, BlobService.class);
+            .withUserConfiguration(BlobConfig.class, BlobService.class, FileValidator.class);
 
     @Test
     void defaultsToVercelWithoutFallingBackWhenTokenIsMissing(@TempDir Path temp) {

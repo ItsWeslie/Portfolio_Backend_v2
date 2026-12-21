@@ -1,8 +1,12 @@
 package com.weslie.portfolio.service;
 
 import com.weslie.portfolio.controller.MediaController;
+import com.weslie.portfolio.exception.ApiException;
+import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.exception.GlobalExceptionHandler;
+import com.weslie.portfolio.strategy.StorageStrategy;
 import com.weslie.portfolio.strategy.VercelBlobStrategy;
+import com.weslie.portfolio.validation.FileValidator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,17 +16,21 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
 
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static com.weslie.portfolio.api.APIConstants.MEDIA;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -51,7 +59,7 @@ class BlobServiceTest {
     }
 
     private MockMvc mvc(String credential) {
-        var service = new BlobService(new VercelBlobStrategy(client, credential));
+        var service = new BlobService(new VercelBlobStrategy(client, credential), new FileValidator("10MB"));
         return MockMvcBuilders.standaloneSetup(new MediaController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -80,6 +88,31 @@ class BlobServiceTest {
                 .andExpect(jsonPath("$.connected").value(true))
                 .andExpect(content().string(not(containsString("private"))))
                 .andExpect(content().string(not(containsString(token))));
+    }
+
+    @Test
+    void invalidFileNeverReachesStorage() {
+        var storage = mock(StorageStrategy.class);
+        var service = new BlobService(storage, new FileValidator("128B"));
+        var invalid = new MockMultipartFile("file", "resume.pdf", "application/pdf", new byte[]{1, 2, 3});
+        assertEquals(ErrorCode.INVALID_FILE, assertThrows(ApiException.class, () -> service.upload(invalid)).code());
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void uploadsUsingValidatedTypeAndGeneratedKey() throws Exception {
+        var storage = mock(StorageStrategy.class);
+        var service = new BlobService(storage, new FileValidator("128B"));
+        byte[] data = "%PDF-1.7\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        var result = service.upload(new MockMultipartFile("file", "Resume.PDF", "application/octet-stream", data));
+        assertEquals("Resume.pdf", result.fileName());
+        assertEquals("application/pdf", result.contentType());
+        assertEquals(data.length, result.fileSize());
+        var content = org.mockito.ArgumentCaptor.forClass(org.springframework.core.io.Resource.class);
+        verify(storage).upload(eq(UUID.fromString(result.objectKey())), content.capture(), eq(MediaType.APPLICATION_PDF));
+        try (var input = content.getValue().getInputStream()) {
+            assertArrayEquals(data, input.readAllBytes());
+        }
     }
 
     @Test

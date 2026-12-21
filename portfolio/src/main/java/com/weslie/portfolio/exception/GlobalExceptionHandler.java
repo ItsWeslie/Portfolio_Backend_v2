@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
@@ -73,6 +74,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     status.value() == 500 ? "INTERNAL_SERVER_ERROR" : statusCode(status),
                     status.value() == 500 ? "An unexpected error occurred" : "The service could not complete the request",
                     List.of(), headers, request);
+        }
+
+        if (ex instanceof MaxUploadSizeExceededException) {
+            var code = ErrorCode.FILE_TOO_LARGE;
+            return respond(ex, code.status(), code.name(), code.message(), List.of(), headers, request);
         }
 
         if (ex instanceof MethodArgumentNotValidException validation) {

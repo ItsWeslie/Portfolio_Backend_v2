@@ -3,6 +3,7 @@ package com.weslie.portfolio.strategy;
 import com.weslie.portfolio.exception.ApiException;
 import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.service.BlobService;
+import com.weslie.portfolio.validation.FileValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -12,10 +13,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.mock.web.MockMultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -25,7 +28,7 @@ import static org.springframework.http.MediaType.APPLICATION_PDF;
 
 class LocalStorageStrategyTest {
 
-    private static final byte[] DATA = {0, 5, -1, 2};
+    private static final byte[] DATA = "%PDF-1.7\n%%EOF".getBytes(StandardCharsets.US_ASCII);
     @TempDir
     Path temp;
 
@@ -37,14 +40,18 @@ class LocalStorageStrategyTest {
     void setup() {
         root = temp.resolve("storage");
         storage = new LocalStorageStrategy(root);
-        service = new BlobService(storage);
+        service = new BlobService(storage, new FileValidator("10MB"));
     }
 
     @Test
     void generatesUniqueKeysStreamsAndDeletes() {
-        var file = new ByteArrayResource(DATA);
-        String first = service.upload(file, APPLICATION_PDF);
-        String second = service.upload(file, APPLICATION_PDF);
+        var file = new MockMultipartFile("file", "Resume.PDF", "application/pdf", DATA);
+        var uploaded = service.upload(file);
+        String first = uploaded.objectKey();
+        String second = service.upload(file).objectKey();
+        assertEquals("Resume.pdf", uploaded.fileName());
+        assertEquals("application/pdf", uploaded.contentType());
+        assertEquals(DATA.length, uploaded.fileSize());
         assertNotEquals(first, second);
         assertEquals(first, UUID.fromString(first).toString());
         var output = new ByteArrayOutputStream();
@@ -59,7 +66,7 @@ class LocalStorageStrategyTest {
 
     @Test
     void duplicateKeyDoesNotReplaceExistingFile() throws IOException {
-        String key = service.upload(new ByteArrayResource(DATA), APPLICATION_PDF);
+        String key = service.upload(new MockMultipartFile("file", "resume.pdf", "application/pdf", DATA)).objectKey();
         var replacement = new ByteArrayResource(new byte[]{42});
         assertEquals(ErrorCode.CONFLICT, assertThrows(ApiException.class,
                 () -> storage.upload(UUID.fromString(key), replacement, APPLICATION_PDF)).code());
@@ -78,7 +85,7 @@ class LocalStorageStrategyTest {
             }
         };
         assertEquals(ErrorCode.STORAGE_UNAVAILABLE, assertThrows(ApiException.class,
-                () -> service.upload(new InputStreamResource(stream), APPLICATION_PDF)).code());
+                () -> storage.upload(UUID.randomUUID(), new InputStreamResource(stream), APPLICATION_PDF)).code());
         try (var files = Files.list(root)) {
             assertEquals(0, files.count());
         }
