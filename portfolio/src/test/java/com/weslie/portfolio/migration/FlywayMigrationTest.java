@@ -27,7 +27,7 @@ class FlywayMigrationTest {
     @Test
     void migrationsApplied() {
         assertEquals("portfolio_test", jdbc.queryForObject("SELECT current_database()", String.class));
-        assertEquals(List.of("1", "2"), jdbc.queryForList(
+        assertEquals(List.of("1", "2", "3"), jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
         assertEquals(0, flyway.info().pending().length);
@@ -45,6 +45,7 @@ class FlywayMigrationTest {
                 "admins", "profiles", "projects", "technologies",
                 "technology_categories", "certifications", "education",
                 "experiences", "media_assets", "social_links", "resumes",
-                "project_technology", "flyway_schema_history")));
+                "project_technology", "spring_session", "spring_session_attributes",
+                "flyway_schema_history")));
     }
 }
