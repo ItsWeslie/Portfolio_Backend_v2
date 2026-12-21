@@ -19,8 +19,6 @@ public class MediaController {
 
     @GetMapping("/storage/check")
     public ResponseEntity<StorageStatus> check() {
-        blobService.check();
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new StorageStatus("vercel-blob", true));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(blobService.check());
     }
 }

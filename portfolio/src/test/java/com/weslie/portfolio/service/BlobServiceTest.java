@@ -2,6 +2,7 @@ package com.weslie.portfolio.service;
 
 import com.weslie.portfolio.controller.MediaController;
 import com.weslie.portfolio.exception.GlobalExceptionHandler;
+import com.weslie.portfolio.strategy.VercelBlobStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +51,7 @@ class BlobServiceTest {
     }
 
     private MockMvc mvc(String credential) {
-        var service = new BlobService(client, credential);
+        var service = new BlobService(new VercelBlobStrategy(client, credential));
         return MockMvcBuilders.standaloneSetup(new MediaController(service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
