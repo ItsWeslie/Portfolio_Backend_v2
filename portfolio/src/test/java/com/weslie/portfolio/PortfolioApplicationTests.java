@@ -1,10 +1,14 @@
 package com.weslie.portfolio;
 
 import com.weslie.portfolio.config.TestContainerConfig;
+import com.weslie.portfolio.repository.AdminRepo;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -12,6 +16,7 @@ import org.junit.jupiter.api.Test;
 class PortfolioApplicationTests {
 
     @Test
-    void contextLoads() {
+    void startupWithoutBootstrapCredentialsCreatesNoAdmin(@Autowired AdminRepo admins) {
+        assertEquals(0, admins.count());
     }
 }

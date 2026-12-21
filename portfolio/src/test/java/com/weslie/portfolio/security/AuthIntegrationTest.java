@@ -13,7 +13,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,6 +35,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -66,6 +73,8 @@ class AuthIntegrationTest {
     private PasswordEncoder encoder;
     @Autowired
     private LoadingCache<String, Bucket> loginBuckets;
+    @Autowired
+    private SessionRepository<?> sessions;
 
     private String cookie;
     private String token;
@@ -146,6 +155,28 @@ class AuthIntegrationTest {
         assertError(login("invalid", PASSWORD), 400, "VALIDATION_FAILED");
         assertError(login(EMAIL, "é".repeat(37)), 401, "INVALID_CREDENTIALS");
         assertError(post(AUTH + "/login", "{"), 400, "MALFORMED_JSON");
+    }
+
+    @Test
+    void signedInUserWithoutAdminRoleCannotReadOrWrite() throws Exception {
+        signIn();
+        refreshCsrf();
+        replaceRole(sessions);
+        assertError(get(AUTH + "/me"), 403, "FORBIDDEN");
+        assertError(post(PROJECT, "{}"), 403, "FORBIDDEN");
+    }
+
+    // Keep the same enabled account, session and CSRF token to isolate the role check.
+    private <S extends Session> void replaceRole(SessionRepository<S> repository) {
+        String sessionId = jdbc.queryForObject(
+                "SELECT session_id FROM spring_session WHERE principal_name = ?", String.class, EMAIL);
+        S session = repository.findById(sessionId);
+        assertNotNull(session);
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                EMAIL, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        repository.save(session);
     }
 
     @Test
