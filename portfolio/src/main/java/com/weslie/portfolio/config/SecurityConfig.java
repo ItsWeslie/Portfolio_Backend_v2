@@ -64,6 +64,10 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(GET, "/actuator/health", PORTFOLIO, PUBLIC_PROJECT + "/{slug}",
                                 PUBLIC_MEDIA + "/{id}", AUTH + "/csrf").permitAll()
+                        .requestMatchers(GET, PUBLIC_API + "/profile", PUBLIC_API + "/projects",
+                                PUBLIC_API + "/projects/{slug}", PUBLIC_API + "/technologies",
+                                PUBLIC_API + "/certifications", PUBLIC_API + "/experiences",
+                                PUBLIC_API + "/education", PUBLIC_API + "/resume").permitAll()
                         .requestMatchers(POST, AUTH + "/login").permitAll()
                         .requestMatchers(publicChat).permitAll()
                         .requestMatchers(ADMIN + "/**").access(allOf(hasRole("ADMIN"), enabledAdmin(admins)))

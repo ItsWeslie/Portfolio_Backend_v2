@@ -706,6 +706,158 @@ class AuthIntegrationTest {
     }
 
     @Test
+    void publicPortfolioAllowsOnlyExplicitReadsAndHandlesEmptyContent() throws Exception {
+        for (String path : List.of("/projects", "/technologies", "/certifications", "/experiences", "/education")) {
+            assertTrue(publicRead(path).isArray());
+            assertTrue(publicRead(path).isEmpty());
+        }
+        for (String path : List.of("/profile", "/resume", "/projects/missing")) {
+            assertError(send(request(PUBLIC_API + path)), 404, "NOT_FOUND");
+        }
+        assertError(get(PUBLIC_API + "/projects/missing/preview"), 401, "UNAUTHORIZED");
+        assertError(get(PUBLIC_API + "/media"), 401, "UNAUTHORIZED");
+        assertError(get(PROJECT), 401, "UNAUTHORIZED");
+        refreshCsrf();
+        assertError(post(PUBLIC_API + "/projects", "{}"), 401, "UNAUTHORIZED");
+        signIn();
+        refreshCsrf();
+        assertError(post(PUBLIC_API + "/projects", "{}"), 403, "FORBIDDEN");
+        assertError(put(PUBLIC_API + "/profile", "{}"), 403, "FORBIDDEN");
+        assertError(delete(PUBLIC_API + "/resume"), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void publicProjectsAndResumeReflectPublishingWithoutGrantingFileAccess() throws Exception {
+        signIn();
+        refreshCsrf();
+        long category = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend"));
+        long java = create(TECHNOLOGY, Map.of("name", "Java", "categoryId", category, "displayOrder", 2));
+        long spring = create(TECHNOLOGY, Map.of("name", "Spring", "categoryId", category, "displayOrder", 1));
+        long image = uploadImage();
+        long first = create(PROJECT, Map.of("title", "First project", "slug", "first-project", "displayOrder", 2,
+                "imageId", image, "technologyIds", List.of(java, spring)));
+        long second = create(PROJECT, Map.of("title", "Second project", "slug", "second-project", "displayOrder", 1));
+        create(PROJECT, Map.of("title", "Private draft", "slug", "private-draft"));
+        assertTrue(publicRead("/projects").isEmpty());
+        publication(PROJECT + "/" + first + "/publish");
+        publication(PROJECT + "/" + second + "/publish");
+
+        var list = publicRead("/projects");
+        assertEquals(2, list.size());
+        assertEquals("second-project", list.get(0).get("slug").asString());
+        assertEquals("first-project", list.get(1).get("slug").asString());
+        var detail = publicRead("/projects/first-project");
+        assertEquals(list.get(1), detail);
+        assertEquals(image, detail.get("imageId").asLong());
+        assertEquals(spring, detail.get("technologies").get(0).get("id").asLong());
+        assertEquals(java, detail.get("technologies").get(1).get("id").asLong());
+        assertFalse(detail.has("status"));
+        assertFalse(detail.has("createdAt"));
+        assertFalse(detail.has("updatedAt"));
+        assertFalse(detail.has("objectKey"));
+        assertError(send(request(PUBLIC_API + "/projects/private-draft")), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", image);
+        assertTrue(publicRead("/projects/first-project").get("imageId").isNull());
+        jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", image);
+        publication(PROJECT + "/" + first + "/unpublish");
+        assertEquals(1, publicRead("/projects").size());
+        assertError(send(request(PUBLIC_API + "/projects/first-project")), 404, "NOT_FOUND");
+
+        long pdf1 = assertSuccessfulUpload(multipart(PDF));
+        long pdf2 = assertSuccessfulUpload(multipart(PDF));
+        long resume1 = create(RESUME, Map.of("title", "First resume", "documentId", pdf1));
+        long resume2 = create(RESUME, Map.of("title", "Second resume", "documentId", pdf2));
+        assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
+        publication(RESUME + "/" + resume1 + "/activate");
+        assertEquals(pdf1, publicRead("/resume").get("documentId").asLong());
+        publication(RESUME + "/" + resume2 + "/activate");
+        var resume = publicRead("/resume");
+        assertEquals("Second resume", resume.get("title").asString());
+        assertEquals(pdf2, resume.get("documentId").asLong());
+        assertFalse(resume.has("active"));
+        assertFalse(resume.has("createdAt"));
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf1)), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf2)), 404, "NOT_FOUND");
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", pdf2);
+        assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
+        publication(RESUME + "/" + resume2 + "/deactivate");
+        assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void publicContentUsesSafeFieldsAndDeterministicOrdering() throws Exception {
+        signIn();
+        refreshCsrf();
+        long portrait = uploadImage();
+        long older = create(PROFILE, Map.of("fullName", "Previous profile", "email", "old@example.org"));
+        long latest = create(PROFILE, Map.of("fullName", "Portfolio owner", "bio", "Backend engineer",
+                "email", "private@example.org", "imageId", portrait, "location", "Chennai"));
+        create(SOCIAL_LINK, Map.of("profileId", older, "platform", "Old link", "url", "https://example.org/old"));
+        create(SOCIAL_LINK, Map.of("profileId", latest, "platform", "GitHub", "url", "https://github.com/example", "displayOrder", 2));
+        create(SOCIAL_LINK, Map.of("profileId", latest, "platform", "LinkedIn", "url", "https://linkedin.com/in/example", "displayOrder", 1));
+        var profile = publicRead("/profile");
+        assertEquals("Portfolio owner", profile.get("fullName").asString());
+        assertEquals(portrait, profile.get("imageId").asLong());
+        assertEquals("Chennai", profile.get("location").asString());
+        assertFalse(profile.has("email"));
+        assertFalse(profile.has("id"));
+        assertFalse(profile.has("createdAt"));
+        assertEquals(2, profile.get("socialLinks").size());
+        assertEquals("LinkedIn", profile.get("socialLinks").get(0).get("platform").asString());
+        assertFalse(profile.get("socialLinks").get(0).has("profileId"));
+        assertFalse(profile.toString().contains("private@example.org"));
+        assertError(send(request(PUBLIC_MEDIA + "/" + portrait)), 404, "NOT_FOUND");
+
+        long backend = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend", "displayOrder", 2));
+        create(TECHNOLOGY_CATEGORY, Map.of("name", "Frontend", "displayOrder", 1));
+        create(TECHNOLOGY, Map.of("categoryId", backend, "name", "Java", "displayOrder", 2));
+        create(TECHNOLOGY, Map.of("categoryId", backend, "name", "Spring", "iconKey", "spring", "displayOrder", 1));
+        var stack = publicRead("/technologies");
+        assertEquals("Frontend", stack.get(0).get("name").asString());
+        assertTrue(stack.get(0).get("technologies").isEmpty());
+        assertEquals("Backend", stack.get(1).get("name").asString());
+        assertEquals("Spring", stack.get(1).get("technologies").get(0).get("name").asString());
+        assertEquals("spring", stack.get(1).get("technologies").get(0).get("iconKey").asString());
+
+        long pdf = assertSuccessfulUpload(multipart(PDF));
+        create(CERTIFICATION, Map.of("name", "Undated", "issuer", "Example"));
+        create(CERTIFICATION, Map.of("name", "Recent", "issuer", "Example", "issuedDate", "2026-01-01",
+                "credentialId", "private-id", "credentialUrl", "https://example.org/verify", "documentId", pdf));
+        var certificates = publicRead("/certifications");
+        assertEquals("Recent", certificates.get(0).get("name").asString());
+        assertEquals("2026-01-01", certificates.get(0).get("issuedDate").asString());
+        assertEquals(pdf, certificates.get(0).get("documentId").asLong());
+        assertFalse(certificates.get(0).has("credentialId"));
+        assertEquals("Undated", certificates.get(1).get("name").asString());
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", pdf);
+        assertTrue(publicRead("/certifications").get(0).get("documentId").isNull());
+
+        create(EXPERIENCE, Map.of("company", "Past", "designation", "Intern", "startDate", "2025-06-01",
+                "endDate", "2025-07-01"));
+        create(EXPERIENCE, Map.of("company", "Current", "designation", "Engineer", "currentJob", true));
+        var experience = publicRead("/experiences");
+        assertEquals("Current", experience.get(0).get("company").asString());
+        assertTrue(experience.get(0).get("currentJob").asBoolean());
+        assertEquals("Past", experience.get(1).get("company").asString());
+        create(EDUCATION, Map.of("institution", "School", "degree", "Higher Secondary", "startDate", "2019-06-01"));
+        create(EDUCATION, Map.of("institution", "College", "degree", "B.E.", "startDate", "2021-06-01"));
+        var degrees = publicRead("/education");
+        assertEquals("College", degrees.get(0).get("institution").asString());
+        assertEquals("School", degrees.get(1).get("institution").asString());
+    }
+
+    private JsonNode publicRead(String path) throws Exception {
+        // Use a new anonymous request, even when the preceding setup used admin APIs.
+        var result = send(request(PUBLIC_API + path));
+        assertEquals(200, result.statusCode(), result.body());
+        assertTrue(result.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        assertTrue(result.headers().firstValue("Set-Cookie").isEmpty());
+        return mapper.readTree(result.body());
+    }
+
+    @Test
     void technologyCategoriesAndTechnologiesSupportCrudAndPagination() throws Exception {
         signIn();
         refreshCsrf();

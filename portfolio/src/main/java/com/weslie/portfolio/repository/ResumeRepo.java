@@ -12,6 +12,8 @@ import java.util.Optional;
 
 public interface ResumeRepo extends JpaRepository<Resume, Long> {
 
+    Optional<Resume> findByActiveTrue();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Resume r where r.id = :id")
     Optional<Resume> findLocked(@Param("id") Long id);
