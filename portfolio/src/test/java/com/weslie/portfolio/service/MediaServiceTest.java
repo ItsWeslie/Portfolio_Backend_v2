@@ -15,6 +15,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -119,6 +120,15 @@ class MediaServiceTest {
         var error = assertThrows(ApiException.class, () -> service.upload(file()));
         assertEquals(ErrorCode.CONFLICT, error.code());
         verify(assets).transition(eq(ID), eq(MediaStatus.PENDING), eq(MediaStatus.FAILED), any());
+    }
+
+    @Test
+    void deniedPublicRequestsNeverContactStorage() {
+        when(assets.findPublicFile(ID)).thenReturn(Optional.empty());
+        var failure = assertThrows(ApiException.class, () -> service.publicFile(ID));
+        assertEquals(ErrorCode.NOT_FOUND, failure.code());
+        verify(assets).findPublicFile(ID);
+        verifyNoInteractions(storage);
     }
 
     private void reservePending() {

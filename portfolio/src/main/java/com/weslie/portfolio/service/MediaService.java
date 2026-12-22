@@ -81,7 +81,7 @@ public class MediaService {
     }
 
     public DownloadedFile publicFile(Long id) {
-        MediaAsset asset = assets.findByIdAndStatusAndVisibility(id, MediaStatus.READY, MediaVisibility.PUBLIC)
+        MediaAsset asset = assets.findPublicFile(id)
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
         return download(asset);
     }

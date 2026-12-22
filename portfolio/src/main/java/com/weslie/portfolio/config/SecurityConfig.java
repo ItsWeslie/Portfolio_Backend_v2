@@ -63,7 +63,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(GET, "/actuator/health", PORTFOLIO, PUBLIC_PROJECT + "/{slug}",
-                                PUBLIC_MEDIA + "/{id}", AUTH + "/csrf").permitAll()
+                                PUBLIC_MEDIA + "/{id}", LEGACY_PUBLIC_MEDIA + "/{id}", AUTH + "/csrf").permitAll()
                         .requestMatchers(GET, PUBLIC_API + "/profile", PUBLIC_API + "/projects",
                                 PUBLIC_API + "/projects/{slug}", PUBLIC_API + "/technologies",
                                 PUBLIC_API + "/certifications", PUBLIC_API + "/experiences",

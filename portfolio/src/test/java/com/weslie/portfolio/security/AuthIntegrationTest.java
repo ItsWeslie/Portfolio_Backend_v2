@@ -5,6 +5,7 @@ import com.weslie.portfolio.config.AdminBootstrap;
 import com.weslie.portfolio.config.RequestIdFilter;
 import com.weslie.portfolio.config.TestContainerConfig;
 import com.weslie.portfolio.enums.MediaStatus;
+import com.weslie.portfolio.enums.MediaVisibility;
 import com.weslie.portfolio.repository.MediaAssetRepo;
 import com.weslie.portfolio.service.ResumeService;
 import io.github.bucket4j.Bucket;
@@ -350,24 +351,37 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void publicAccessRequiresReadyAndExplicitPublicVisibility() throws Exception {
+    void publicAccessRequiresReadyMediaAndAnEligibleReferenceNotAVisibilityFlag() throws Exception {
         signIn();
         refreshCsrf();
         long id = assertSuccessfulUpload(multipart(PDF));
         String path = PUBLIC_MEDIA + "/" + id;
+        String legacy = LEGACY_PUBLIC_MEDIA + "/" + id;
         assertError(send(request(path)), 404, "NOT_FOUND");
         assertError(get(path), 404, "NOT_FOUND");
 
-        // Test-only visibility changes. Uploads remain private until a publishing workflow exists.
+        // Legacy metadata is insufficient to authorize a download.
         jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
-        assertFile(getBytes(path, false), PDF.getBytes(StandardCharsets.UTF_8), "application/pdf",
-                "resume.pdf", "attachment");
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        assertError(send(request(legacy)), 404, "NOT_FOUND");
+        jdbc.update("UPDATE media_assets SET visibility = 'PRIVATE' WHERE id = ?", id);
+        long resume = create(RESUME, Map.of("title", "Resume", "documentId", id));
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        publication(RESUME + "/" + resume + "/activate");
+        assertPublicPdf(id);
+        assertFile(getBytes(legacy, false), PDF.getBytes(StandardCharsets.UTF_8),
+                "application/pdf", "resume.pdf", "attachment");
+        assertEquals(MediaVisibility.PRIVATE, assets.findById(id).orElseThrow().getVisibility());
         for (String state : List.of("PENDING", "FAILED")) {
             jdbc.update("UPDATE media_assets SET status = ? WHERE id = ?", state, id);
             assertError(send(request(path)), 404, "NOT_FOUND");
+            assertError(send(request(legacy)), 404, "NOT_FOUND");
         }
-        jdbc.update("UPDATE media_assets SET status = 'READY', visibility = 'PRIVATE' WHERE id = ?", id);
+        jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", id);
+        assertPublicPdf(id);
+        publication(RESUME + "/" + resume + "/deactivate");
         assertError(send(request(path)), 404, "NOT_FOUND");
+        assertError(send(request(legacy)), 404, "NOT_FOUND");
         assertError(send(request(PUBLIC_MEDIA + "/" + Long.MAX_VALUE)), 404, "NOT_FOUND");
     }
 
@@ -380,8 +394,9 @@ class AuthIntegrationTest {
         var upload = multipart("portrait.png", "image/png", png);
         assertEquals(201, upload.statusCode(), upload.body());
         long id = mapper.readTree(upload.body()).get("id").asLong();
-        jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
+        create(PROFILE, Map.of("fullName", "Public profile", "imageId", id));
         assertFile(getBytes(PUBLIC_MEDIA + "/" + id, false), png, "image/png", "portrait.png", "inline");
+        assertEquals(MediaVisibility.PRIVATE, assets.findById(id).orElseThrow().getVisibility());
         assertFile(getBytes(MEDIA + "/" + id + "/download", true), png, "image/png", "portrait.png", "attachment");
     }
 
@@ -649,8 +664,9 @@ class AuthIntegrationTest {
         assertError(put(path, mapper.writeValueAsString(request)), 409, "CONFLICT");
         assertError(delete(path), 409, "CONFLICT");
         assertEquals("PRIVATE", assets.findById(image).orElseThrow().getVisibility().name());
-        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+        assertPublicImage(image);
         assertEquals("DRAFT", publication(path + "/unpublish").get("status").asString());
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
         assertEquals("DRAFT", publication(path + "/unpublish").get("status").asString());
         change(PROJECT, id, request);
         assertError(post(PROJECT + "/" + Long.MAX_VALUE + "/publish", ""), 404, "NOT_FOUND");
@@ -678,8 +694,10 @@ class AuthIntegrationTest {
         assertError(delete(RESUME + "/" + second), 409, "CONFLICT");
         change(RESUME, first, Map.of("title", "Archived resume", "documentId", firstPdf));
         assertEquals("PRIVATE", assets.findById(secondPdf).orElseThrow().getVisibility().name());
-        assertError(send(request(PUBLIC_MEDIA + "/" + secondPdf)), 404, "NOT_FOUND");
+        assertPublicPdf(secondPdf);
+        assertError(send(request(PUBLIC_MEDIA + "/" + firstPdf)), 404, "NOT_FOUND");
         assertFalse(publication(RESUME + "/" + second + "/deactivate").get("active").asBoolean());
+        assertError(send(request(PUBLIC_MEDIA + "/" + secondPdf)), 404, "NOT_FOUND");
         assertFalse(publication(RESUME + "/" + second + "/deactivate").get("active").asBoolean());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM resumes WHERE active", Integer.class));
         assertError(post(RESUME + "/" + Long.MAX_VALUE + "/activate", ""), 404, "NOT_FOUND");
@@ -716,18 +734,22 @@ class AuthIntegrationTest {
         }
         assertError(get(PUBLIC_API + "/projects/missing/preview"), 401, "UNAUTHORIZED");
         assertError(get(PUBLIC_API + "/media"), 401, "UNAUTHORIZED");
+        assertError(get(LEGACY_PUBLIC_MEDIA), 401, "UNAUTHORIZED");
         assertError(get(PROJECT), 401, "UNAUTHORIZED");
         refreshCsrf();
         assertError(post(PUBLIC_API + "/projects", "{}"), 401, "UNAUTHORIZED");
+        assertError(post(PUBLIC_MEDIA + "/1", "{}"), 401, "UNAUTHORIZED");
         signIn();
         refreshCsrf();
         assertError(post(PUBLIC_API + "/projects", "{}"), 403, "FORBIDDEN");
         assertError(put(PUBLIC_API + "/profile", "{}"), 403, "FORBIDDEN");
         assertError(delete(PUBLIC_API + "/resume"), 403, "FORBIDDEN");
+        assertError(delete(PUBLIC_MEDIA + "/1"), 403, "FORBIDDEN");
+        assertError(delete(LEGACY_PUBLIC_MEDIA + "/1"), 403, "FORBIDDEN");
     }
 
     @Test
-    void publicProjectsAndResumeReflectPublishingWithoutGrantingFileAccess() throws Exception {
+    void publicProjectsAndResumeReflectPublishingAndRevokeFileAccess() throws Exception {
         signIn();
         refreshCsrf();
         long category = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend"));
@@ -756,14 +778,16 @@ class AuthIntegrationTest {
         assertFalse(detail.has("updatedAt"));
         assertFalse(detail.has("objectKey"));
         assertError(send(request(PUBLIC_API + "/projects/private-draft")), 404, "NOT_FOUND");
-        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+        assertPublicImage(image);
 
         jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", image);
         assertTrue(publicRead("/projects/first-project").get("imageId").isNull());
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
         jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", image);
         publication(PROJECT + "/" + first + "/unpublish");
         assertEquals(1, publicRead("/projects").size());
         assertError(send(request(PUBLIC_API + "/projects/first-project")), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
 
         long pdf1 = assertSuccessfulUpload(multipart(PDF));
         long pdf2 = assertSuccessfulUpload(multipart(PDF));
@@ -772,6 +796,8 @@ class AuthIntegrationTest {
         assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
         publication(RESUME + "/" + resume1 + "/activate");
         assertEquals(pdf1, publicRead("/resume").get("documentId").asLong());
+        assertPublicPdf(pdf1);
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf2)), 404, "NOT_FOUND");
         publication(RESUME + "/" + resume2 + "/activate");
         var resume = publicRead("/resume");
         assertEquals("Second resume", resume.get("title").asString());
@@ -779,9 +805,10 @@ class AuthIntegrationTest {
         assertFalse(resume.has("active"));
         assertFalse(resume.has("createdAt"));
         assertError(send(request(PUBLIC_MEDIA + "/" + pdf1)), 404, "NOT_FOUND");
-        assertError(send(request(PUBLIC_MEDIA + "/" + pdf2)), 404, "NOT_FOUND");
+        assertPublicPdf(pdf2);
         jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", pdf2);
         assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf2)), 404, "NOT_FOUND");
         publication(RESUME + "/" + resume2 + "/deactivate");
         assertError(send(request(PUBLIC_API + "/resume")), 404, "NOT_FOUND");
     }
@@ -808,7 +835,7 @@ class AuthIntegrationTest {
         assertEquals("LinkedIn", profile.get("socialLinks").get(0).get("platform").asString());
         assertFalse(profile.get("socialLinks").get(0).has("profileId"));
         assertFalse(profile.toString().contains("private@example.org"));
-        assertError(send(request(PUBLIC_MEDIA + "/" + portrait)), 404, "NOT_FOUND");
+        assertPublicImage(portrait);
 
         long backend = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend", "displayOrder", 2));
         create(TECHNOLOGY_CATEGORY, Map.of("name", "Frontend", "displayOrder", 1));
@@ -831,8 +858,10 @@ class AuthIntegrationTest {
         assertEquals(pdf, certificates.get(0).get("documentId").asLong());
         assertFalse(certificates.get(0).has("credentialId"));
         assertEquals("Undated", certificates.get(1).get("name").asString());
+        assertPublicPdf(pdf);
         jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", pdf);
         assertTrue(publicRead("/certifications").get(0).get("documentId").isNull());
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
 
         create(EXPERIENCE, Map.of("company", "Past", "designation", "Intern", "startDate", "2025-06-01",
                 "endDate", "2025-07-01"));
@@ -846,6 +875,112 @@ class AuthIntegrationTest {
         var degrees = publicRead("/education");
         assertEquals("College", degrees.get(0).get("institution").asString());
         assertEquals("School", degrees.get(1).get("institution").asString());
+    }
+
+    @Test
+    void sharedMediaRemainsAvailableOnlyWhileAtLeastOnePublishedReferenceExists() throws Exception {
+        signIn();
+        refreshCsrf();
+        long image = uploadImage();
+        long first = create(PROJECT, Map.of("title", "First", "slug", "first", "imageId", image));
+        long second = create(PROJECT, Map.of("title", "Second", "slug", "second", "imageId", image));
+        String path = PUBLIC_MEDIA + "/" + image;
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        publication(PROJECT + "/" + first + "/publish");
+        publication(PROJECT + "/" + second + "/publish");
+        assertPublicImage(image);
+        publication(PROJECT + "/" + first + "/unpublish");
+        assertPublicImage(image);
+        publication(PROJECT + "/" + second + "/unpublish");
+        assertError(send(request(path)), 404, "NOT_FOUND");
+
+        long older = create(PROFILE, Map.of("fullName", "Older", "imageId", image));
+        assertPublicImage(image);
+        long newImage = uploadImage();
+        long latest = create(PROFILE, Map.of("fullName", "Latest", "imageId", newImage));
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        assertPublicImage(newImage);
+        change(PROFILE, latest, Map.of("fullName", "Latest"));
+        assertError(send(request(PUBLIC_MEDIA + "/" + newImage)), 404, "NOT_FOUND");
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        remove(PROFILE, latest);
+        assertPublicImage(image);
+        change(PROFILE, older, Map.of("fullName", "Older"));
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        assertTrue(assets.existsById(image));
+    }
+
+    @Test
+    void certificateMediaCanBeImageOrPdfButOtherReferencesRequireTheRightType() throws Exception {
+        signIn();
+        refreshCsrf();
+        long pdf = assertSuccessfulUpload(multipart(PDF));
+        long image = uploadImage();
+        long certificate = create(CERTIFICATION, Map.of("name", "Certificate", "issuer", "Example", "documentId", pdf));
+        long resume = create(RESUME, Map.of("title", "Inactive", "documentId", pdf));
+        assertPublicPdf(pdf); // This PDF is public because of the certificate, not the inactive resume.
+        change(CERTIFICATION, certificate, Map.of("name", "Certificate", "issuer", "Example", "documentId", image));
+        assertPublicImage(image);
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
+        remove(CERTIFICATION, certificate);
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+
+        // Deliberately bypass normal service validation to ensure bad database
+        // associations cannot expose bytes using the wrong content role.
+        long project = create(PROJECT, Map.of("title", "Wrong type", "slug", "wrong-type"));
+        publication(PROJECT + "/" + project + "/publish");
+        jdbc.update("UPDATE projects SET image_id = ? WHERE id = ?", pdf, project);
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
+        long profile = create(PROFILE, Map.of("fullName", "Wrong type"));
+        jdbc.update("UPDATE profiles SET image_id = ? WHERE id = ?", pdf, profile);
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
+        publication(RESUME + "/" + resume + "/activate");
+        assertPublicPdf(pdf);
+        jdbc.update("UPDATE resumes SET document_id = ? WHERE id = ?", image, resume);
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
+
+        long other = create(CERTIFICATION, Map.of("name", "Unsupported type", "issuer", "Example", "documentId", image));
+        jdbc.update("UPDATE media_assets SET content_type = 'text/plain' WHERE id = ?", image);
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+        remove(CERTIFICATION, other);
+    }
+
+    @Test
+    void publicDownloadsHandleCorruptOrMissingStorageWithoutExposingObjectKeys() throws Exception {
+        signIn();
+        refreshCsrf();
+        long pdf = assertSuccessfulUpload(multipart(PDF));
+        long resume = create(RESUME, Map.of("title", "Resume", "documentId", pdf));
+        publication(RESUME + "/" + resume + "/activate");
+        String key = assets.findById(pdf).orElseThrow().getObjectKey();
+        Path blob = storageDirectory().resolve(key);
+        String path = PUBLIC_MEDIA + "/" + pdf;
+        assertPublicPdf(pdf);
+        Files.writeString(blob, "x".repeat(PDF.length()));
+        var corrupt = send(request(path));
+        assertError(corrupt, 502, "STORAGE_INVALID_RESPONSE");
+        assertTrue(corrupt.headers().firstValue("Content-Disposition").isEmpty());
+        assertFalse(corrupt.body().contains(key));
+        Files.delete(blob);
+        var missing = send(request(path));
+        assertError(missing, 404, "NOT_FOUND");
+        assertTrue(missing.headers().firstValue("Content-Disposition").isEmpty());
+        assertFalse(missing.body().contains(key));
+    }
+
+    private void assertPublicPdf(long id) throws Exception {
+        var result = getBytes(PUBLIC_MEDIA + "/" + id, false);
+        assertFile(result, PDF.getBytes(StandardCharsets.UTF_8), "application/pdf", "resume.pdf", "attachment");
+        assertTrue(result.headers().firstValue("Set-Cookie").isEmpty());
+    }
+
+    private void assertPublicImage(long id) throws Exception {
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xoAAAAASUVORK5CYII=");
+        var result = getBytes(PUBLIC_MEDIA + "/" + id, false);
+        assertFile(result, png, "image/png", "portrait.png", "inline");
+        assertTrue(result.headers().firstValue("Set-Cookie").isEmpty());
     }
 
     private JsonNode publicRead(String path) throws Exception {

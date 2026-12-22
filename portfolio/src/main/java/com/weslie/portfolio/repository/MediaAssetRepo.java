@@ -1,7 +1,6 @@
 package com.weslie.portfolio.repository;
 
 import com.weslie.portfolio.enums.MediaStatus;
-import com.weslie.portfolio.enums.MediaVisibility;
 import com.weslie.portfolio.model.MediaAsset;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -14,7 +13,29 @@ import java.util.Optional;
 
 public interface MediaAssetRepo extends JpaRepository<MediaAsset, Long> {
 
-    Optional<MediaAsset> findByIdAndStatusAndVisibility(Long id, MediaStatus status, MediaVisibility visibility);
+    // Check current publication and media type together in a single database snapshot.
+    // The visibility flag alone never grants public access to the private store.
+    @Query(value = """
+            SELECT asset.*
+            FROM media_assets asset
+            WHERE asset.id = :id
+              AND asset.status = 'READY'
+              AND asset.content_type IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf')
+              AND (
+                  EXISTS (SELECT 1 FROM certifications c WHERE c.document_id = asset.id)
+                  OR (asset.content_type = 'application/pdf' AND EXISTS (
+                      SELECT 1 FROM resumes r WHERE r.document_id = asset.id AND r.active
+                  ))
+                  OR (asset.content_type <> 'application/pdf' AND (
+                      EXISTS (SELECT 1 FROM projects p WHERE p.image_id = asset.id AND p.status = 'PUBLISHED')
+                      OR EXISTS (
+                          SELECT 1 FROM profiles p
+                          WHERE p.id = (SELECT MAX(id) FROM profiles) AND p.image_id = asset.id
+                      )
+                  ))
+              )
+            """, nativeQuery = true)
+    Optional<MediaAsset> findPublicFile(@Param("id") Long id);
 
     // PostgreSQL foreign keys reject deletion of referenced media, including concurrent assignments.
     // Moving the key into the retry table is part of the same atomic statement.

@@ -14,7 +14,8 @@ public final class APIConstants {
     public static final String PUBLIC_API = BASE_URL + "/public";
     public static final String PORTFOLIO = BASE_URL + "/portfolio";
     public static final String PUBLIC_PROJECT = BASE_URL + "/projects";
-    public static final String PUBLIC_MEDIA = BASE_URL + "/media";
+    public static final String PUBLIC_MEDIA = PUBLIC_API + "/media";
+    public static final String LEGACY_PUBLIC_MEDIA = BASE_URL + "/media";
     public static final String WESMIND = BASE_URL + "/wesmind";
 
     // Admin endpoints

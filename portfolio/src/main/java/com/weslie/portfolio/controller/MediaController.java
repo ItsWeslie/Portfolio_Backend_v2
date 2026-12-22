@@ -73,7 +73,7 @@ public class MediaController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(deletionService.cleanup(limit));
     }
 
-    @GetMapping(APIConstants.PUBLIC_MEDIA + "/{id}")
+    @GetMapping({APIConstants.PUBLIC_MEDIA + "/{id}", APIConstants.LEGACY_PUBLIC_MEDIA + "/{id}"})
     public ResponseEntity<byte[]> publicFile(@PathVariable Long id) {
         DownloadedFile file = mediaService.publicFile(id);
         return file(file, !MediaType.APPLICATION_PDF.equals(file.contentType()));
