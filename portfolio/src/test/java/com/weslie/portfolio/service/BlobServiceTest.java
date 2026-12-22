@@ -65,7 +65,7 @@ class BlobServiceTest {
 
     private MockMvc mvc(String credential) {
         var service = new BlobService(new VercelBlobStrategy(client, credential), new FileValidator("10MB"));
-        return MockMvcBuilders.standaloneSetup(new MediaController(service, mock(MediaService.class)))
+        return MockMvcBuilders.standaloneSetup(new MediaController(service, mock(MediaService.class), mock(MediaDeletionService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -110,7 +110,7 @@ class BlobServiceTest {
                 .id(41L).objectKey(key.toString()).fileName("Resume.pdf")
                 .contentType("application/pdf").fileSize((long) data.length)
                 .status(MediaStatus.READY).visibility(MediaVisibility.PRIVATE).build()));
-        var mvc = MockMvcBuilders.standaloneSetup(new MediaController(service, new MediaService(service, repo)))
+        var mvc = MockMvcBuilders.standaloneSetup(new MediaController(service, new MediaService(service, repo), mock(MediaDeletionService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
 
         mvc.perform(get(MEDIA + "/41/download"))

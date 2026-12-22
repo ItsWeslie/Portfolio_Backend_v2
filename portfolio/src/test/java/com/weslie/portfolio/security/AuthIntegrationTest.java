@@ -104,6 +104,7 @@ class AuthIntegrationTest {
         jdbc.update("DELETE FROM spring_session");
         assertEquals(1, jdbc.update("UPDATE admins SET enabled = TRUE WHERE email = ?", EMAIL));
         loginBuckets.invalidateAll();
+        jdbc.update("DELETE FROM media_deletions");
         jdbc.update("DELETE FROM media_assets");
         try (var files = Files.list(storageDirectory())) {
             for (Path file : files.toList()) {
@@ -393,6 +394,189 @@ class AuthIntegrationTest {
         var missing = get(path);
         assertError(missing, 404, "NOT_FOUND");
         assertTrue(missing.headers().firstValue("Content-Disposition").isEmpty());
+    }
+
+    @Test
+    void deletionAndCleanupRequireAnEnabledAdminAndCsrf() throws Exception {
+        refreshCsrf();
+        assertError(delete(MEDIA + "/1"), 401, "UNAUTHORIZED");
+        assertError(post(MEDIA + "/cleanup", ""), 401, "UNAUTHORIZED");
+
+        signIn();
+        assertError(delete(MEDIA + "/1"), 403, "FORBIDDEN");
+        assertError(post(MEDIA + "/cleanup", ""), 403, "FORBIDDEN");
+
+        refreshCsrf();
+        replaceRole(sessions);
+        assertError(delete(MEDIA + "/1"), 403, "FORBIDDEN");
+        assertError(post(MEDIA + "/cleanup", ""), 403, "FORBIDDEN");
+    }
+
+    @Test
+    void unreferencedMediaIsRemovedAndRepeatDeleteSucceeds() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        String key = assets.findById(id).orElseThrow().getObjectKey();
+        Path blob = storageDirectory().resolve(key);
+        jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
+
+        assertEquals(204, delete(MEDIA + "/" + id).statusCode());
+        assertTrue(assets.findById(id).isEmpty());
+        assertFalse(Files.exists(blob));
+        assertEquals(0, queued());
+        assertError(get(MEDIA + "/" + id), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + id)), 404, "NOT_FOUND");
+
+        assertEquals(204, delete(MEDIA + "/" + id).statusCode());
+        assertEquals(204, delete(MEDIA + "/" + Long.MAX_VALUE).statusCode());
+        assertError(delete(MEDIA + "/0"), 400, "BAD_REQUEST");
+    }
+
+    @Test
+    void referencesInAnyPortfolioTableBlockDeletionBeforeStorageChanges() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        Path blob = storageDirectory().resolve(assets.findById(id).orElseThrow().getObjectKey());
+
+        var references = List.of(
+                Map.entry("INSERT INTO projects (title, slug, status, image_id) VALUES ('Demo', 'media-reference', 'DRAFT', ?)",
+                        "DELETE FROM projects WHERE image_id = ?"),
+                Map.entry("INSERT INTO certifications (name, issuer, document_id) VALUES ('Demo', 'Demo', ?)",
+                        "DELETE FROM certifications WHERE document_id = ?"),
+                Map.entry("INSERT INTO profiles (full_name, image_id) VALUES ('Demo', ?)",
+                        "DELETE FROM profiles WHERE image_id = ?"),
+                Map.entry("INSERT INTO resumes (title, document_id) VALUES ('Demo', ?)",
+                        "DELETE FROM resumes WHERE document_id = ?")
+        );
+
+        for (var reference : references) {
+            jdbc.update(reference.getKey(), id);
+            try {
+                assertError(delete(MEDIA + "/" + id), 409, "CONFLICT");
+                assertEquals(MediaStatus.READY, assets.findById(id).orElseThrow().getStatus());
+                assertArrayEquals(PDF.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(blob));
+                assertEquals(0, queued());
+            } finally {
+                jdbc.update(reference.getValue(), id);
+            }
+        }
+        assertEquals(204, delete(MEDIA + "/" + id).statusCode());
+        assertFalse(Files.exists(blob));
+    }
+
+    @Test
+    void pendingAndRecentlyFailedUploadsAreProtected() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        Path blob = storageDirectory().resolve(assets.findById(id).orElseThrow().getObjectKey());
+
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", id);
+        assertError(delete(MEDIA + "/" + id), 409, "CONFLICT");
+        jdbc.update("UPDATE media_assets SET status = 'FAILED', updated_at = CURRENT_TIMESTAMP WHERE id = ?", id);
+        assertError(delete(MEDIA + "/" + id), 409, "CONFLICT");
+        assertEquals(0, mapper.readTree(post(MEDIA + "/cleanup", "").body()).get("attempted").asInt());
+        assertTrue(Files.exists(blob));
+        assertEquals(0, queued());
+
+        ageFailed(id);
+        // An earlier failed upload may have no object at all.
+        Files.delete(blob);
+        assertEquals(204, delete(MEDIA + "/" + id).statusCode());
+        assertEquals(0, assets.count());
+        assertEquals(0, queued());
+    }
+
+    @Test
+    void failedStorageDeletionKeepsRetryRecordAndRevokesAccess() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        String key = assets.findById(id).orElseThrow().getObjectKey();
+        String path = MEDIA + "/" + id;
+        jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
+
+        Path dir = storageDirectory();
+        Path parked = dir.resolveSibling("media-parked");
+        Files.move(dir, parked);
+        Files.writeString(dir, "test storage failure");
+        try {
+            assertError(delete(path), 503, "STORAGE_UNAVAILABLE");
+            assertFalse(assets.existsById(id));
+            assertEquals(1, queued());
+            assertEquals(key, jdbc.queryForObject("SELECT object_key FROM media_deletions WHERE id = ?", String.class, id));
+            assertError(send(request(PUBLIC_MEDIA + "/" + id)), 404, "NOT_FOUND");
+            assertError(get(path), 404, "NOT_FOUND");
+            var failure = post(MEDIA + "/cleanup", "");
+            assertEquals(200, failure.statusCode(), failure.body());
+            var report = mapper.readTree(failure.body());
+            assertEquals(1, report.get("failed").asInt());
+            assertEquals("STORAGE_UNAVAILABLE", report.get("items").get(0).get("errorCode").asString());
+            assertFalse(failure.body().contains(key));
+        } finally {
+            Files.delete(dir);
+            Files.move(parked, dir);
+        }
+
+        var retry = post(MEDIA + "/cleanup", "");
+        assertEquals(200, retry.statusCode(), retry.body());
+        assertEquals(1, mapper.readTree(retry.body()).get("deleted").asInt());
+        assertEquals(0, queued());
+        assertFalse(Files.exists(dir.resolve(key)));
+    }
+
+    @Test
+    void cleanupIsBoundedAndOnlyDeletesEligibleFailedUploads() throws Exception {
+        signIn();
+        refreshCsrf();
+        long first = assertSuccessfulUpload(multipart(PDF));
+        long second = assertSuccessfulUpload(multipart(PDF));
+        long ready = assertSuccessfulUpload(multipart(PDF));
+        long pending = assertSuccessfulUpload(multipart(PDF));
+        ageFailed(first);
+        ageFailed(second);
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", pending);
+
+        assertError(post(MEDIA + "/cleanup?limit=0", ""), 400, "BAD_REQUEST");
+        assertError(post(MEDIA + "/cleanup?limit=21", ""), 400, "BAD_REQUEST");
+
+        var result = post(MEDIA + "/cleanup?limit=1", "");
+        assertEquals(200, result.statusCode(), result.body());
+        var report = mapper.readTree(result.body());
+        assertEquals(1, report.get("attempted").asInt());
+        assertEquals(1, report.get("deleted").asInt());
+        assertEquals(0, report.get("failed").asInt());
+        assertEquals(first, report.get("items").get(0).get("id").asLong());
+        assertFalse(assets.existsById(first));
+        assertTrue(assets.existsById(second));
+
+        assertEquals(1, mapper.readTree(post(MEDIA + "/cleanup", "").body()).get("deleted").asInt());
+        assertFalse(assets.existsById(second));
+        assertTrue(assets.existsById(ready));
+        assertTrue(assets.existsById(pending));
+        assertEquals(0, queued());
+        assertEquals(0, mapper.readTree(post(MEDIA + "/cleanup", "").body()).get("attempted").asInt());
+    }
+
+    private void ageFailed(long id) {
+        jdbc.update("UPDATE media_assets SET status = 'FAILED', updated_at = CURRENT_TIMESTAMP - INTERVAL '2 hours' WHERE id = ?", id);
+    }
+
+    private int queued() {
+        return jdbc.queryForObject("SELECT count(*) FROM media_deletions", Integer.class);
+    }
+
+    private HttpResponse<String> delete(String path) throws Exception {
+        var request = request(path);
+        if (cookie != null) {
+            request.header("Cookie", cookie);
+        }
+        if (token != null) {
+            request.header("X-CSRF-TOKEN", token);
+        }
+        return send(request.DELETE());
     }
 
     private HttpResponse<byte[]> getBytes(String path, boolean authenticated) throws Exception {

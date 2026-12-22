@@ -16,6 +16,22 @@ public interface MediaAssetRepo extends JpaRepository<MediaAsset, Long> {
 
     Optional<MediaAsset> findByIdAndStatusAndVisibility(Long id, MediaStatus status, MediaVisibility visibility);
 
+    // PostgreSQL foreign keys reject deletion of referenced media, including concurrent assignments.
+    // Moving the key into the retry table is part of the same atomic statement.
+    @Modifying
+    @Transactional
+    @Query(value = """
+            WITH removed AS (
+                DELETE FROM media_assets
+                WHERE id = :id AND ((:allowReady AND status = 'READY') OR (status = 'FAILED' AND updated_at <= :cutoff))
+                RETURNING id, object_key
+            )
+            INSERT INTO media_deletions (id, object_key)
+            SELECT id, object_key FROM removed
+            """, nativeQuery = true)
+    int queueDeletion(@Param("id") Long id, @Param("cutoff") Instant cutoff,
+                      @Param("allowReady") boolean allowReady);
+
     @Modifying
     @Transactional
     @Query("""

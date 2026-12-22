@@ -2,10 +2,12 @@ package com.weslie.portfolio.controller;
 
 import com.weslie.portfolio.api.APIConstants;
 import com.weslie.portfolio.dto.media.DownloadedFile;
+import com.weslie.portfolio.dto.media.MediaCleanupResponse;
 import com.weslie.portfolio.dto.media.MediaPageResponse;
 import com.weslie.portfolio.dto.media.MediaResponse;
 import com.weslie.portfolio.dto.media.StorageStatus;
 import com.weslie.portfolio.service.BlobService;
+import com.weslie.portfolio.service.MediaDeletionService;
 import com.weslie.portfolio.service.MediaService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -14,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,6 +33,7 @@ public class MediaController {
 
     private final BlobService blobService;
     private final MediaService mediaService;
+    private final MediaDeletionService deletionService;
 
     @PostMapping(value = APIConstants.MEDIA + "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<MediaResponse> upload(@RequestPart("file") MultipartFile file) {
@@ -56,6 +60,17 @@ public class MediaController {
     @GetMapping(APIConstants.MEDIA + "/{id}/download")
     public ResponseEntity<byte[]> download(@PathVariable Long id) {
         return file(mediaService.download(id), false);
+    }
+
+    @DeleteMapping(APIConstants.MEDIA + "/{id}")
+    public ResponseEntity<Void> delete(@PathVariable Long id) {
+        deletionService.delete(id);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PostMapping(APIConstants.MEDIA + "/cleanup")
+    public ResponseEntity<MediaCleanupResponse> cleanup(@RequestParam(defaultValue = "10") int limit) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(deletionService.cleanup(limit));
     }
 
     @GetMapping(APIConstants.PUBLIC_MEDIA + "/{id}")

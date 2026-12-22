@@ -99,10 +99,25 @@ class VercelBlobStrategyTest {
                 .andExpect(method(POST))
                 .andExpect(header("Authorization", "Bearer " + token))
                 .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
+                .andExpect(header("x-vercel-blob-store-id", "TestStore"))
+                .andExpect(header("x-api-version", "13"))
                 .andExpect(content().json("{\"urls\":[\"" + key + "\"]}"))
                 .andRespond(withSuccess("{}", APPLICATION_JSON));
 
         storage.delete(key);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"403, STORAGE_ACCESS_DENIED", "429, STORAGE_UNAVAILABLE",
+            "500, STORAGE_UNAVAILABLE", "302, STORAGE_INVALID_RESPONSE"})
+    void deletionFailuresAreReportedForRetry(int status, ErrorCode expected) {
+        server.expect(requestTo(API + "/delete"))
+                .andExpect(method(POST))
+                .andRespond(withStatus(HttpStatus.valueOf(status)).body(token));
+
+        var error = assertThrows(ApiException.class, () -> storage.delete(key));
+        assertEquals(expected, error.code());
+        assertFalse(error.getMessage().contains(token));
     }
 
     @Test
