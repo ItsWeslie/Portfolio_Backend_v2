@@ -104,6 +104,10 @@ class AuthIntegrationTest {
         jdbc.update("DELETE FROM spring_session");
         assertEquals(1, jdbc.update("UPDATE admins SET enabled = TRUE WHERE email = ?", EMAIL));
         loginBuckets.invalidateAll();
+        for (String table : List.of("project_technology", "projects", "technologies", "technology_categories",
+                "social_links", "profiles", "certifications", "resumes", "education", "experiences")) {
+            jdbc.update("DELETE FROM " + table);
+        }
         jdbc.update("DELETE FROM media_deletions");
         jdbc.update("DELETE FROM media_assets");
         try (var files = Files.list(storageDirectory())) {
@@ -147,7 +151,7 @@ class AuthIntegrationTest {
         assertError(send(request(AUTH + "/me").header("Cookie", initial)), 401, "UNAUTHORIZED");
         assertError(post(AUTH + "/logout", ""), 403, "FORBIDDEN");
         refreshCsrf();
-        assertEquals(200, post(PROJECT, "{}").statusCode());
+        assertEquals(201, post(PROJECT, "{\"title\":\"Demo\",\"slug\":\"demo\"}").statusCode());
         var logout = post(AUTH + "/logout", "");
         assertEquals(204, logout.statusCode(), logout.body());
         assertTrue(logout.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=0"));
@@ -579,6 +583,237 @@ class AuthIntegrationTest {
         return send(request.DELETE());
     }
 
+    @Test
+    void contentRoutesRequireAdminAndCsrf() throws Exception {
+        var paths = List.of(TECHNOLOGY_CATEGORY, TECHNOLOGY, PROJECT, CERTIFICATION,
+                EDUCATION, EXPERIENCE, PROFILE, SOCIAL_LINK, RESUME);
+        refreshCsrf();
+        for (String path : paths) {
+            assertError(get(path), 401, "UNAUTHORIZED");
+            assertError(post(path, "{}"), 401, "UNAUTHORIZED");
+        }
+        signIn();
+        for (String path : paths) {
+            assertError(post(path, "{}"), 403, "FORBIDDEN");
+            assertError(put(path + "/1", "{}"), 403, "FORBIDDEN");
+            assertError(delete(path + "/1"), 403, "FORBIDDEN");
+        }
+        refreshCsrf();
+        replaceRole(sessions);
+        for (String path : paths) {
+            assertError(get(path), 403, "FORBIDDEN");
+            assertError(post(path, "{}"), 403, "FORBIDDEN");
+        }
+    }
+
+    @Test
+    void technologyCategoriesAndTechnologiesSupportCrudAndPagination() throws Exception {
+        signIn();
+        refreshCsrf();
+        long backend = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend", "displayOrder", 2));
+        long frontend = create(TECHNOLOGY_CATEGORY, Map.of("name", "Frontend", "displayOrder", 1));
+        assertEquals(frontend, read(TECHNOLOGY_CATEGORY + "?page=0&size=1").get("items").get(0).get("id").asLong());
+        assertEquals(backend, read(TECHNOLOGY_CATEGORY + "?page=1&size=1").get("items").get(0).get("id").asLong());
+        assertEquals(2, read(TECHNOLOGY_CATEGORY).get("totalElements").asInt());
+        assertError(get(TECHNOLOGY_CATEGORY + "?size=101"), 400, "BAD_REQUEST");
+        assertError(post(TECHNOLOGY_CATEGORY, "{\"name\":\"Backend\"}"), 409, "CONFLICT");
+        assertError(post(TECHNOLOGY_CATEGORY, "{\"name\":\" \"}"), 400, "VALIDATION_FAILED");
+
+        var java = Map.<String, Object>of("name", "Java", "categoryId", backend, "iconKey", "java", "displayOrder", 1);
+        long id = create(TECHNOLOGY, java);
+        assertEquals(backend, read(TECHNOLOGY + "/" + id).get("categoryId").asLong());
+        assertError(post(TECHNOLOGY, mapper.writeValueAsString(java)), 409, "CONFLICT");
+        assertError(post(TECHNOLOGY, "{\"name\":\"Missing\",\"categoryId\":" + Long.MAX_VALUE + "}"), 404, "NOT_FOUND");
+        assertError(delete(TECHNOLOGY_CATEGORY + "/" + backend), 409, "CONFLICT");
+
+        change(TECHNOLOGY, id, Map.of("name", "Java 21", "categoryId", frontend));
+        assertEquals("Java 21", read(TECHNOLOGY + "/" + id).get("name").asString());
+        assertEquals(frontend, read(TECHNOLOGY + "/" + id).get("categoryId").asLong());
+        change(TECHNOLOGY_CATEGORY, frontend, Map.of("name", "UI", "displayOrder", 0));
+        assertEquals("UI", read(TECHNOLOGY_CATEGORY + "/" + frontend).get("name").asString());
+        remove(TECHNOLOGY_CATEGORY, backend);
+        remove(TECHNOLOGY, id);
+        remove(TECHNOLOGY_CATEGORY, frontend);
+        assertEquals(0, read(TECHNOLOGY).get("totalElements").asInt());
+    }
+
+    @Test
+    void projectsRemainDraftsAndMaintainTechnologyAndImageReferences() throws Exception {
+        signIn();
+        refreshCsrf();
+        long category = create(TECHNOLOGY_CATEGORY, Map.of("name", "Backend"));
+        long tech = create(TECHNOLOGY, Map.of("name", "Java", "categoryId", category));
+        long image = uploadImage();
+        var request = Map.<String, Object>of("title", "Portfolio", "slug", "portfolio", "imageId", image,
+                "githubUrl", "https://github.com/example/project", "technologyIds", List.of(tech));
+        long id = create(PROJECT, request);
+        var item = read(PROJECT + "/" + id);
+        assertEquals("DRAFT", item.get("status").asString());
+        assertEquals(tech, item.get("technologyIds").get(0).asLong());
+        assertEquals(image, item.get("imageId").asLong());
+        assertEquals(1, read(PROJECT).get("totalElements").asInt());
+        assertEquals("PRIVATE", assets.findById(image).orElseThrow().getVisibility().name());
+
+        assertError(post(PROJECT, mapper.writeValueAsString(request)), 409, "CONFLICT");
+        assertError(post(PROJECT, "{\"title\":\"Bad\",\"slug\":\"Bad Slug\"}"), 400, "VALIDATION_FAILED");
+        assertError(post(PROJECT, "{\"title\":\"Bad\",\"slug\":\"bad\",\"liveUrl\":\"javascript:alert(1)\"}"), 400, "VALIDATION_FAILED");
+        assertError(post(PROJECT, "{\"title\":\"Bad\",\"slug\":\"bad\",\"technologyIds\":[" + Long.MAX_VALUE + "]}"), 404, "NOT_FOUND");
+        assertError(delete(TECHNOLOGY + "/" + tech), 409, "CONFLICT");
+        assertError(delete(MEDIA + "/" + image), 409, "CONFLICT");
+
+        jdbc.update("UPDATE projects SET status = 'PUBLISHED' WHERE id = ?", id);
+        assertError(put(PROJECT + "/" + id, mapper.writeValueAsString(request)), 409, "CONFLICT");
+        assertError(delete(PROJECT + "/" + id), 409, "CONFLICT");
+        jdbc.update("UPDATE projects SET status = 'DRAFT' WHERE id = ?", id);
+
+        change(PROJECT, id, Map.of("title", "Updated", "slug", "portfolio-updated"));
+        item = read(PROJECT + "/" + id);
+        assertEquals("Updated", item.get("title").asString());
+        assertTrue(item.get("technologyIds").isEmpty());
+        assertTrue(item.get("imageId").isNull());
+        remove(TECHNOLOGY, tech);
+        remove(TECHNOLOGY_CATEGORY, category);
+        remove(PROJECT, id);
+        assertTrue(assets.existsById(image));
+    }
+
+    @Test
+    void profilesAndSocialLinksSupportCrudWithReferenceProtection() throws Exception {
+        signIn();
+        refreshCsrf();
+        long image = uploadImage();
+        long id = create(PROFILE, Map.of("fullName", "Sam", "designation", "Engineer", "imageId", image,
+                "email", "sam@example.org"));
+        assertEquals(image, read(PROFILE + "/" + id).get("imageId").asLong());
+        assertEquals(1, read(PROFILE).get("totalElements").asInt());
+        assertError(post(PROFILE, "{\"fullName\":\"Test\",\"email\":\"invalid\"}"), 400, "VALIDATION_FAILED");
+
+        long social = create(SOCIAL_LINK, Map.of("profileId", id, "platform", "GitHub", "url", "https://github.com/example"));
+        assertEquals(id, read(SOCIAL_LINK + "/" + social).get("profileId").asLong());
+        assertEquals(1, read(SOCIAL_LINK).get("totalElements").asInt());
+        assertError(delete(PROFILE + "/" + id), 409, "CONFLICT");
+        assertError(delete(MEDIA + "/" + image), 409, "CONFLICT");
+        assertError(post(SOCIAL_LINK, "{\"profileId\":" + id + ",\"platform\":\"Site\",\"url\":\"http://example.org\"}"), 400, "VALIDATION_FAILED");
+
+        change(SOCIAL_LINK, social, Map.of("profileId", id, "platform", "LinkedIn", "url", "https://linkedin.com/in/example"));
+        change(PROFILE, id, Map.of("fullName", "Sam Weslie", "bio", "Backend developer"));
+        assertEquals("Sam Weslie", read(PROFILE + "/" + id).get("fullName").asString());
+        assertEquals("LinkedIn", read(SOCIAL_LINK + "/" + social).get("platform").asString());
+        remove(SOCIAL_LINK, social);
+        remove(PROFILE, id);
+        assertTrue(assets.existsById(image));
+    }
+
+    @Test
+    void certificationsAndResumesValidateDocumentsAndPreservePrivateStorage() throws Exception {
+        signIn();
+        refreshCsrf();
+        long pdf = assertSuccessfulUpload(multipart(PDF));
+        long image = uploadImage();
+        long cert = create(CERTIFICATION, Map.of("name", "Certificate", "issuer", "SAP", "documentId", pdf,
+                "issuedDate", "2026-01-01", "expiryDate", "2027-01-01"));
+        long resume = create(RESUME, Map.of("title", "Resume", "documentId", pdf));
+        assertEquals(pdf, read(CERTIFICATION + "/" + cert).get("documentId").asLong());
+        assertEquals(1, read(CERTIFICATION).get("totalElements").asInt());
+        assertFalse(read(RESUME + "/" + resume).get("active").asBoolean());
+        assertEquals(1, read(RESUME).get("totalElements").asInt());
+        assertError(delete(MEDIA + "/" + pdf), 409, "CONFLICT");
+        assertError(post(RESUME, "{\"title\":\"Invalid\",\"documentId\":" + image + "}"), 400, "BAD_REQUEST");
+        assertError(post(PROFILE, "{\"fullName\":\"Invalid\",\"imageId\":" + pdf + "}"), 400, "BAD_REQUEST");
+        assertError(post(RESUME, "{\"title\":\"Missing file\"}"), 400, "VALIDATION_FAILED");
+        assertError(post(CERTIFICATION, "{\"name\":\"Bad\",\"issuer\":\"Test\",\"issuedDate\":\"2027-01-01\",\"expiryDate\":\"2026-01-01\"}"), 400, "BAD_REQUEST");
+
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", image);
+        assertError(post(PROFILE, "{\"fullName\":\"Pending\",\"imageId\":" + image + "}"), 409, "CONFLICT");
+        jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", image);
+
+        change(CERTIFICATION, cert, Map.of("name", "Updated Certificate", "issuer", "SAP", "documentId", image));
+        change(RESUME, resume, Map.of("title", "Updated Resume", "documentId", pdf));
+        assertEquals(image, read(CERTIFICATION + "/" + cert).get("documentId").asLong());
+        assertEquals("Updated Resume", read(RESUME + "/" + resume).get("title").asString());
+        jdbc.update("UPDATE resumes SET active = TRUE WHERE id = ?", resume);
+        assertError(delete(RESUME + "/" + resume), 409, "CONFLICT");
+        assertError(put(RESUME + "/" + resume, "{\"title\":\"Active\",\"documentId\":" + pdf + "}"), 409, "CONFLICT");
+        jdbc.update("UPDATE resumes SET active = FALSE WHERE id = ?", resume);
+        remove(CERTIFICATION, cert);
+        remove(RESUME, resume);
+        assertTrue(assets.existsById(pdf));
+        assertTrue(assets.existsById(image));
+        assertError(send(request(PUBLIC_MEDIA + "/" + pdf)), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void educationAndExperienceSupportCrudAndDateValidation() throws Exception {
+        signIn();
+        refreshCsrf();
+        long education = create(EDUCATION, Map.of("institution", "College", "degree", "B.E.",
+                "startDate", "2022-06-01", "endDate", "2026-05-01"));
+        long experience = create(EXPERIENCE, Map.of("company", "Example", "designation", "Engineer",
+                "startDate", "2026-06-01", "currentJob", true));
+        assertEquals("College", read(EDUCATION + "/" + education).get("institution").asString());
+        assertTrue(read(EXPERIENCE + "/" + experience).get("currentJob").asBoolean());
+        assertEquals(1, read(EDUCATION).get("totalElements").asInt());
+        assertEquals(1, read(EXPERIENCE).get("totalElements").asInt());
+
+        assertError(post(EDUCATION, "{\"institution\":\"Test\",\"degree\":\"Test\",\"startDate\":\"2027-01-01\",\"endDate\":\"2026-01-01\"}"), 400, "BAD_REQUEST");
+        assertError(post(EXPERIENCE, "{\"company\":\"Test\",\"designation\":\"Engineer\",\"currentJob\":true,\"endDate\":\"2026-01-01\"}"), 400, "BAD_REQUEST");
+        change(EDUCATION, education, Map.of("institution", "College", "degree", "B.E.", "specialization", "CSE"));
+        change(EXPERIENCE, experience, Map.of("company", "Example", "designation", "Senior Engineer", "currentJob", false,
+                "startDate", "2026-06-01", "endDate", "2026-12-01"));
+        assertEquals("CSE", read(EDUCATION + "/" + education).get("specialization").asString());
+        assertEquals("Senior Engineer", read(EXPERIENCE + "/" + experience).get("designation").asString());
+        remove(EDUCATION, education);
+        remove(EXPERIENCE, experience);
+    }
+
+    private long uploadImage() throws Exception {
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xoAAAAASUVORK5CYII=");
+        var result = multipart("portrait.png", "image/png", png);
+        assertEquals(201, result.statusCode(), result.body());
+        return mapper.readTree(result.body()).get("id").asLong();
+    }
+
+    private long create(String path, Map<String, ?> request) throws Exception {
+        var response = post(path, mapper.writeValueAsString(request));
+        assertEquals(201, response.statusCode(), response.body());
+        var data = mapper.readTree(response.body());
+        assertTrue(data.get("id").asLong() > 0);
+        assertTrue(data.path("objectKey").isMissingNode());
+        assertTrue(response.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        assertFalse(data.get("createdAt").isNull());
+        return data.get("id").asLong();
+    }
+
+    private JsonNode read(String path) throws Exception {
+        var response = get(path);
+        assertEquals(200, response.statusCode(), response.body());
+        assertTrue(response.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        return mapper.readTree(response.body());
+    }
+
+    private void change(String path, long id, Map<String, ?> request) throws Exception {
+        var result = put(path + "/" + id, mapper.writeValueAsString(request));
+        assertEquals(200, result.statusCode(), result.body());
+        assertEquals(id, mapper.readTree(result.body()).get("id").asLong());
+    }
+
+    private void remove(String path, long id) throws Exception {
+        assertEquals(204, delete(path + "/" + id).statusCode());
+        assertError(get(path + "/" + id), 404, "NOT_FOUND");
+    }
+
+    private HttpResponse<String> put(String path, String body) throws Exception {
+        var builder = request(path).header("Content-Type", "application/json");
+        if (cookie != null) {
+            builder.header("Cookie", cookie);
+        }
+        if (token != null) {
+            builder.header("X-CSRF-TOKEN", token);
+        }
+        return send(builder.PUT(HttpRequest.BodyPublishers.ofString(body)));
+    }
+
     private HttpResponse<byte[]> getBytes(String path, boolean authenticated) throws Exception {
         var request = request(path);
         if (authenticated) {
@@ -824,7 +1059,7 @@ class AuthIntegrationTest {
         return CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    // Test-only routes. Content and chat APIs belong to later phases.
+    // Test-only routes for the public portfolio and chat APIs, which belong to later phases.
     @TestComponent
     @RestController
     static class Routes {
@@ -834,7 +1069,7 @@ class AuthIntegrationTest {
             return "OK";
         }
 
-        @PostMapping({WESMIND + "/chat", PROJECT})
+        @PostMapping(WESMIND + "/chat")
         String write() {
             return "OK";
         }

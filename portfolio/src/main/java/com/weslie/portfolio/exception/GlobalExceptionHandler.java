@@ -4,12 +4,14 @@ import com.weslie.portfolio.dto.api.ApiError;
 import com.weslie.portfolio.dto.api.ValidationError;
 import com.weslie.portfolio.config.RequestIdFilter;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -50,6 +52,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 List.of(),
                 new HttpHeaders(),
                 request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<Object> handleIntegrity(DataIntegrityViolationException ex, WebRequest request) {
+        if (ex.getMostSpecificCause() instanceof SQLException sql) {
+            if ("23505".equals(sql.getSQLState()) || "23503".equals(sql.getSQLState())) {
+                return respond(ex, HttpStatus.CONFLICT, "CONFLICT",
+                        "Duplicate value or conflicting resource reference",
+                        List.of(), new HttpHeaders(), request);
+            }
+            if ("23514".equals(sql.getSQLState())) {
+                return respond(ex, HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Invalid resource values",
+                        List.of(), new HttpHeaders(), request);
+            }
+        }
+        return handleUnexpected(ex, request);
     }
 
     @ExceptionHandler(Exception.class)

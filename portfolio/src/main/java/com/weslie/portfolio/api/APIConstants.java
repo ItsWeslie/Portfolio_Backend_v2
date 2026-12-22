@@ -23,4 +23,9 @@ public final class APIConstants {
     public static final String CERTIFICATION = ADMIN + "/certifications";
     public static final String EDUCATION = ADMIN + "/education";
     public static final String MEDIA = ADMIN + "/media";
+    public static final String TECHNOLOGY_CATEGORY = ADMIN + "/technology-categories";
+    public static final String PROFILE = ADMIN + "/profiles";
+    public static final String SOCIAL_LINK = ADMIN + "/social-links";
+    public static final String EXPERIENCE = ADMIN + "/experiences";
+    public static final String RESUME = ADMIN + "/resumes";
 }
