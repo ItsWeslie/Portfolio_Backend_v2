@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.ContentDisposition;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -41,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -186,6 +189,9 @@ class AuthIntegrationTest {
         replaceRole(sessions);
         assertError(get(AUTH + "/me"), 403, "FORBIDDEN");
         assertError(get(MEDIA + "/storage/check"), 403, "FORBIDDEN");
+        assertError(get(MEDIA), 403, "FORBIDDEN");
+        assertError(get(MEDIA + "/1"), 403, "FORBIDDEN");
+        assertError(get(MEDIA + "/1/download"), 403, "FORBIDDEN");
         assertError(post(PROJECT, "{}"), 403, "FORBIDDEN");
         assertError(multipart(PDF), 403, "FORBIDDEN");
         assertNoMedia();
@@ -263,6 +269,151 @@ class AuthIntegrationTest {
             Files.delete(directory);
             Files.createDirectory(directory);
         }
+    }
+
+    @Test
+    void mediaReadApisRequireAdminAndExposeOnlyMetadata() throws Exception {
+        assertError(get(MEDIA), 401, "UNAUTHORIZED");
+        assertError(get(MEDIA + "/1"), 401, "UNAUTHORIZED");
+        assertError(get(MEDIA + "/1/download"), 401, "UNAUTHORIZED");
+
+        signIn();
+        var empty = get(MEDIA);
+        assertEquals(200, empty.statusCode(), empty.body());
+        var emptyPage = mapper.readTree(empty.body());
+        assertTrue(emptyPage.get("items").isEmpty());
+        assertEquals(0, emptyPage.get("page").asInt());
+        assertEquals(20, emptyPage.get("size").asInt());
+        assertEquals(0, emptyPage.get("totalElements").asInt());
+
+        refreshCsrf();
+        long first = assertSuccessfulUpload(multipart(PDF));
+        long second = assertSuccessfulUpload(multipart(PDF));
+        jdbc.update("UPDATE media_assets SET status = 'FAILED' WHERE id = ?", first);
+
+        var firstPage = get(MEDIA + "?page=0&size=1");
+        assertEquals(200, firstPage.statusCode(), firstPage.body());
+        assertTrue(firstPage.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        var page = mapper.readTree(firstPage.body());
+        assertEquals(0, page.get("page").asInt());
+        assertEquals(1, page.get("size").asInt());
+        assertEquals(2, page.get("totalElements").asInt());
+        assertEquals(2, page.get("totalPages").asInt());
+        assertEquals(1, page.get("items").size());
+        assertEquals(second, page.get("items").get(0).get("id").asLong());
+        assertTrue(page.get("items").get(0).path("objectKey").isMissingNode());
+        assertFalse(firstPage.body().contains(assets.findById(second).orElseThrow().getObjectKey()));
+
+        var secondPage = get(MEDIA + "?page=1&size=1");
+        assertEquals(200, secondPage.statusCode(), secondPage.body());
+        var item = mapper.readTree(secondPage.body()).get("items").get(0);
+        assertEquals(first, item.get("id").asLong());
+        assertEquals("FAILED", item.get("status").asString());
+        var detail = get(MEDIA + "/" + first);
+        assertEquals(200, detail.statusCode(), detail.body());
+        assertEquals(item, mapper.readTree(detail.body()));
+        assertTrue(detail.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        assertFalse(detail.body().contains(assets.findById(first).orElseThrow().getObjectKey()));
+        assertError(get(MEDIA + "/" + Long.MAX_VALUE), 404, "NOT_FOUND");
+
+        for (String query : List.of("?page=-1", "?size=0", "?size=101", "?page=2147483647&size=100")) {
+            assertError(get(MEDIA + query), 400, "BAD_REQUEST");
+        }
+        assertError(get(MEDIA + "?page=invalid"), 400, "TYPE_MISMATCH");
+    }
+
+    @Test
+    void onlyReadyMediaCanBeDownloadedByAdmin() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        String path = MEDIA + "/" + id + "/download";
+        assertFile(getBytes(path, true), PDF.getBytes(StandardCharsets.UTF_8), "application/pdf",
+                "resume.pdf", "attachment");
+        assertError(send(request(path)), 401, "UNAUTHORIZED");
+
+        for (String state : List.of("PENDING", "FAILED")) {
+            jdbc.update("UPDATE media_assets SET status = ? WHERE id = ?", state, id);
+            assertError(get(path), 409, "CONFLICT");
+        }
+        assertError(get(MEDIA + "/" + Long.MAX_VALUE + "/download"), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void publicAccessRequiresReadyAndExplicitPublicVisibility() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        String path = PUBLIC_MEDIA + "/" + id;
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        assertError(get(path), 404, "NOT_FOUND");
+
+        // Test-only visibility changes. Uploads remain private until a publishing workflow exists.
+        jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
+        assertFile(getBytes(path, false), PDF.getBytes(StandardCharsets.UTF_8), "application/pdf",
+                "resume.pdf", "attachment");
+        for (String state : List.of("PENDING", "FAILED")) {
+            jdbc.update("UPDATE media_assets SET status = ? WHERE id = ?", state, id);
+            assertError(send(request(path)), 404, "NOT_FOUND");
+        }
+        jdbc.update("UPDATE media_assets SET status = 'READY', visibility = 'PRIVATE' WHERE id = ?", id);
+        assertError(send(request(path)), 404, "NOT_FOUND");
+        assertError(send(request(PUBLIC_MEDIA + "/" + Long.MAX_VALUE)), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void publicImageIsDisplayedInlineWithItsVerifiedContentType() throws Exception {
+        signIn();
+        refreshCsrf();
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6xoAAAAASUVORK5CYII=");
+        var upload = multipart("portrait.png", "image/png", png);
+        assertEquals(201, upload.statusCode(), upload.body());
+        long id = mapper.readTree(upload.body()).get("id").asLong();
+        jdbc.update("UPDATE media_assets SET visibility = 'PUBLIC' WHERE id = ?", id);
+        assertFile(getBytes(PUBLIC_MEDIA + "/" + id, false), png, "image/png", "portrait.png", "inline");
+        assertFile(getBytes(MEDIA + "/" + id + "/download", true), png, "image/png", "portrait.png", "attachment");
+    }
+
+    @Test
+    void missingOrCorruptBlobReturnsJsonWithoutBinaryHeaders() throws Exception {
+        signIn();
+        refreshCsrf();
+        long id = assertSuccessfulUpload(multipart(PDF));
+        String path = MEDIA + "/" + id + "/download";
+        var blob = storageDirectory().resolve(assets.findById(id).orElseThrow().getObjectKey());
+        for (String content : List.of(PDF + "x", PDF.substring(0, 9), "x".repeat(PDF.length()))) {
+            Files.writeString(blob, content);
+            var result = get(path);
+            assertError(result, 502, "STORAGE_INVALID_RESPONSE");
+            assertTrue(result.headers().firstValue("Content-Disposition").isEmpty());
+            assertTrue(result.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"));
+        }
+        Files.delete(blob);
+        var missing = get(path);
+        assertError(missing, 404, "NOT_FOUND");
+        assertTrue(missing.headers().firstValue("Content-Disposition").isEmpty());
+    }
+
+    private HttpResponse<byte[]> getBytes(String path, boolean authenticated) throws Exception {
+        var request = request(path);
+        if (authenticated) {
+            request.header("Cookie", cookie);
+        }
+        return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private void assertFile(HttpResponse<byte[]> result, byte[] expected, String type, String name, String disposition) {
+        assertEquals(200, result.statusCode());
+        assertArrayEquals(expected, result.body());
+        assertEquals(type, result.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals(expected.length, result.headers().firstValueAsLong("Content-Length").orElseThrow());
+        assertEquals("nosniff", result.headers().firstValue("X-Content-Type-Options").orElseThrow());
+        assertTrue(result.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        var header = ContentDisposition.parse(result.headers().firstValue("Content-Disposition").orElseThrow());
+        assertEquals(disposition, header.getType());
+        assertEquals(name, header.getFilename());
+        assertTrue(result.headers().firstValue("Location").isEmpty());
     }
 
     private long assertSuccessfulUpload(HttpResponse<String> result) throws IOException {
@@ -353,7 +504,8 @@ class AuthIntegrationTest {
         assertEquals(200, get("/actuator/health").statusCode());
         assertEquals(200, get(PORTFOLIO).statusCode());
         assertEquals(200, get(PUBLIC_PROJECT + "/sample").statusCode());
-        assertEquals(200, get(PUBLIC_MEDIA + "/1").statusCode());
+        assertError(get(PUBLIC_MEDIA + "/1"), 404, "NOT_FOUND");
+        assertError(get(PUBLIC_MEDIA), 401, "UNAUTHORIZED");
         assertEquals(200, post(WESMIND + "/chat", "{}").statusCode());
         assertError(get(PROJECT), 401, "UNAUTHORIZED");
         assertError(get(AUTH + "/me"), 401, "UNAUTHORIZED");
@@ -458,22 +610,30 @@ class AuthIntegrationTest {
     }
 
     private HttpResponse<String> multipart(String contents) throws Exception {
+        return multipart("resume.pdf", "application/pdf",
+                contents == null ? null : contents.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private HttpResponse<String> multipart(String name, String type, byte[] contents) throws Exception {
         String boundary = UUID.randomUUID().toString();
         // Even an explicit visibility field cannot publish a new asset.
-        String body = "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"visibility\"\r\n\r\nPUBLIC\r\n";
+        var body = new ByteArrayOutputStream();
+        body.writeBytes(("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"visibility\"\r\n\r\nPUBLIC\r\n")
+                .getBytes(StandardCharsets.UTF_8));
         if (contents != null) {
-            body += "--" + boundary + "\r\n"
-                    + "Content-Disposition: form-data; name=\"file\"; filename=\"resume.pdf\"\r\n"
-                    + "Content-Type: application/pdf\r\n\r\n"
-                    + contents + "\r\n";
+            body.writeBytes(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n"
+                    + "Content-Type: " + type + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            body.writeBytes(contents);
+            body.writeBytes("\r\n".getBytes(StandardCharsets.UTF_8));
         }
-        body += "--" + boundary + "--\r\n";
+        body.writeBytes(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         return send(request(MEDIA + "/uploads")
                 .header("Cookie", cookie)
                 .header("X-CSRF-TOKEN", token)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.ofString(body)));
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
     }
 
     private HttpResponse<String> send(HttpRequest.Builder builder) throws IOException, InterruptedException {
@@ -485,7 +645,7 @@ class AuthIntegrationTest {
     @RestController
     static class Routes {
 
-        @GetMapping({PORTFOLIO, PUBLIC_PROJECT + "/{slug}", PUBLIC_MEDIA + "/{id}"})
+        @GetMapping({PORTFOLIO, PUBLIC_PROJECT + "/{slug}"})
         String read() {
             return "OK";
         }

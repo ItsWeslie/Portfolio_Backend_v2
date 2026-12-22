@@ -132,7 +132,7 @@ public class SecurityConfig {
         cors.validateAllowCredentials();
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Content-Type", "X-CSRF-TOKEN"));
-        cors.setExposedHeaders(List.of(RequestIdFilter.HEADER));
+        cors.setExposedHeaders(List.of(RequestIdFilter.HEADER, "Content-Disposition"));
 
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration(BASE_URL + "/**", cors);

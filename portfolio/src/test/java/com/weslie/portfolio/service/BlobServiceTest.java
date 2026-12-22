@@ -7,6 +7,10 @@ import com.weslie.portfolio.exception.GlobalExceptionHandler;
 import com.weslie.portfolio.strategy.StorageStrategy;
 import com.weslie.portfolio.strategy.VercelBlobStrategy;
 import com.weslie.portfolio.validation.FileValidator;
+import com.weslie.portfolio.model.MediaAsset;
+import com.weslie.portfolio.repository.MediaAssetRepo;
+import com.weslie.portfolio.enums.MediaStatus;
+import com.weslie.portfolio.enums.MediaVisibility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +28,7 @@ import org.springframework.web.client.RestClient;
 
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import java.util.UUID;
 
 import static com.weslie.portfolio.api.APIConstants.MEDIA;
@@ -88,6 +93,49 @@ class BlobServiceTest {
                 .andExpect(jsonPath("$.connected").value(true))
                 .andExpect(content().string(not(containsString("private"))))
                 .andExpect(content().string(not(containsString(token))));
+    }
+
+    @Test
+    void downloadsPrivateVercelBlobThroughMediaId() throws Exception {
+        UUID key = UUID.randomUUID();
+        byte[] data = "%PDF-1.7\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        server.expect(requestTo("https://teststore.private.blob.vercel-storage.com/" + key))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer " + token))
+                .andRespond(withSuccess(data, MediaType.APPLICATION_PDF));
+
+        var service = new BlobService(new VercelBlobStrategy(client, token), new FileValidator("1KB"));
+        var repo = mock(MediaAssetRepo.class);
+        when(repo.findById(41L)).thenReturn(Optional.of(MediaAsset.builder()
+                .id(41L).objectKey(key.toString()).fileName("Resume.pdf")
+                .contentType("application/pdf").fileSize((long) data.length)
+                .status(MediaStatus.READY).visibility(MediaVisibility.PRIVATE).build()));
+        var mvc = MockMvcBuilders.standaloneSetup(new MediaController(service, new MediaService(service, repo)))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+        mvc.perform(get(MEDIA + "/41/download"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(content().bytes(data))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", containsString("no-store")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "Resume.pdf, text/html, 14",
+            "Resume.png, application/pdf, 14",
+            "'../Resume.pdf', application/pdf, 14",
+            "Resume.pdf, application/pdf, 1025",
+            "Resume.pdf, application/pdf, 0"
+    })
+    void invalidStoredMetadataDoesNotReachStorage(String name, String type, long size) {
+        var storage = mock(StorageStrategy.class);
+        var service = new BlobService(storage, new FileValidator("1KB"));
+        var error = assertThrows(ApiException.class,
+                () -> service.download(UUID.randomUUID().toString(), name, type, size));
+        assertEquals(ErrorCode.STORAGE_INVALID_RESPONSE, error.code());
+        verifyNoInteractions(storage);
     }
 
     @Test

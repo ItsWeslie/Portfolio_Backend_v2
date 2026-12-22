@@ -1,5 +1,7 @@
 package com.weslie.portfolio.service;
 
+import com.weslie.portfolio.dto.media.DownloadedFile;
+import com.weslie.portfolio.dto.media.MediaPageResponse;
 import com.weslie.portfolio.dto.media.MediaResponse;
 import com.weslie.portfolio.enums.MediaStatus;
 import com.weslie.portfolio.enums.MediaVisibility;
@@ -9,6 +11,8 @@ import com.weslie.portfolio.model.MediaAsset;
 import com.weslie.portfolio.repository.MediaAssetRepo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +57,41 @@ public class MediaService {
             markFailed(asset.getId());
             throw ex;
         }
+    }
+
+    public MediaPageResponse list(int page, int size) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new ApiException(ErrorCode.BAD_REQUEST, "Invalid page or size (size must be between 1 and 100)");
+        }
+        var result = assets.findAll(PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id")));
+        return new MediaPageResponse(result.getContent().stream().map(this::toResponse).toList(),
+                result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
+    }
+
+    public MediaResponse get(Long id) {
+        return toResponse(find(id));
+    }
+
+    public DownloadedFile download(Long id) {
+        MediaAsset asset = find(id);
+        if (asset.getStatus() != MediaStatus.READY) {
+            throw new ApiException(ErrorCode.CONFLICT, "Media is not ready");
+        }
+        return download(asset);
+    }
+
+    public DownloadedFile publicFile(Long id) {
+        MediaAsset asset = assets.findByIdAndStatusAndVisibility(id, MediaStatus.READY, MediaVisibility.PUBLIC)
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        return download(asset);
+    }
+
+    private MediaAsset find(Long id) {
+        return assets.findById(id).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+    }
+
+    private DownloadedFile download(MediaAsset asset) {
+        return blobs.download(asset.getObjectKey(), asset.getFileName(), asset.getContentType(), asset.getFileSize());
     }
 
     private void markFailed(Long id) {

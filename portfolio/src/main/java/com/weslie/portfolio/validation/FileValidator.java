@@ -69,6 +69,32 @@ public class FileValidator {
         return new Metadata(name, type, file.getSize());
     }
 
+    public Metadata stored(String fileName, String contentType, long size) {
+        if (size <= 0 || size > maxBytes || size > Integer.MAX_VALUE - 8L) {
+            throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
+        }
+
+        // Validate database metadata again before using it in an HTTP response.
+        try {
+            String name = safeName(fileName);
+            MediaType type = TYPES.get(name.substring(name.lastIndexOf('.') + 1));
+            if (type != null && type.toString().equals(contentType)) {
+                return new Metadata(name, type, size);
+            }
+        } catch (ApiException ignored) {
+            // Treat invalid stored metadata as a storage error.
+        }
+        throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
+    }
+
+    public void checkStoredContent(Metadata metadata, byte[] content) {
+        String extension = metadata.fileName().substring(metadata.fileName().lastIndexOf('.') + 1);
+        if (content.length != metadata.fileSize()
+                || !matches(extension, Arrays.copyOf(content, Math.min(content.length, HEADER_BYTES)))) {
+            throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
+        }
+    }
+
     private String safeName(String original) {
         if (original == null || original.length() > MAX_NAME_LENGTH) {
             throw new ApiException(ErrorCode.INVALID_FILE_NAME);

@@ -1,5 +1,6 @@
 package com.weslie.portfolio.service;
 
+import com.weslie.portfolio.dto.media.DownloadedFile;
 import com.weslie.portfolio.dto.media.StorageStatus;
 import com.weslie.portfolio.dto.media.UploadedFile;
 import com.weslie.portfolio.exception.ApiException;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.OutputStream;
+import java.nio.BufferOverflowException;
+import java.nio.ByteBuffer;
 import java.util.UUID;
 
 @Service
@@ -46,6 +49,36 @@ public class BlobService {
 
     public void download(String objectKey, OutputStream output) {
         storage.download(key(objectKey), output);
+    }
+
+    public DownloadedFile download(String objectKey, String fileName, String contentType, long fileSize) {
+        var metadata = fileValidator.stored(fileName, contentType, fileSize);
+        UUID storageKey = key(objectKey);
+
+        // Files are small. Buffer only the validated size so storage failures can return JSON
+        // before any binary response is committed.
+        ByteBuffer buffer = ByteBuffer.allocate((int) metadata.fileSize());
+        try {
+            storage.download(storageKey, new OutputStream() {
+                @Override
+                public void write(int value) {
+                    buffer.put((byte) value);
+                }
+
+                @Override
+                public void write(byte[] bytes, int offset, int length) {
+                    buffer.put(bytes, offset, length);
+                }
+            });
+        } catch (BufferOverflowException ex) {
+            throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
+        }
+
+        if (buffer.hasRemaining()) {
+            throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
+        }
+        fileValidator.checkStoredContent(metadata, buffer.array());
+        return new DownloadedFile(metadata.fileName(), metadata.contentType(), buffer.array());
     }
 
     public void delete(String objectKey) {
