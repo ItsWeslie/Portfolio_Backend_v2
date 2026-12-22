@@ -124,6 +124,24 @@ class ModelPersistenceTest {
     }
 
     @Test
+    void onlyOneResumeCanBeActive() {
+        Long document = jdbc.queryForObject("""
+                INSERT INTO media_assets (file_name, object_key, content_type, file_size, status, visibility)
+                VALUES ('resume.pdf', 'test/active-resume', 'application/pdf', 10, 'READY', 'PRIVATE')
+                RETURNING id
+                """, Long.class);
+        jdbc.update("INSERT INTO resumes (title, document_id, active) VALUES (?, ?, true)", "First", document);
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("INSERT INTO resumes (title, document_id, active) VALUES (?, ?, true)", "Second", document));
+    }
+
+    @Test
+    void projectStatusConstraint() {
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.update("INSERT INTO projects (title, slug, status) VALUES (?, ?, ?)", "Unknown", "unknown", "OTHER"));
+    }
+
+    @Test
     void invalidDisplayOrder() {
         assertThrows(DataIntegrityViolationException.class, () ->
                 jdbc.update("INSERT INTO technology_categories (name, display_order) VALUES (?, ?)", "Bad order", -1));

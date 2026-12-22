@@ -40,6 +40,16 @@ public class ProjectController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.update(id, request));
     }
 
+    @PostMapping("/{id}/publish")
+    public ResponseEntity<ProjectResponse> publish(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.publish(id));
+    }
+
+    @PostMapping("/{id}/unpublish")
+    public ResponseEntity<ProjectResponse> unpublish(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.unpublish(id));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         service.delete(id);

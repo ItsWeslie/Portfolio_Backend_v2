@@ -6,6 +6,7 @@ import com.weslie.portfolio.config.RequestIdFilter;
 import com.weslie.portfolio.config.TestContainerConfig;
 import com.weslie.portfolio.enums.MediaStatus;
 import com.weslie.portfolio.repository.MediaAssetRepo;
+import com.weslie.portfolio.service.ResumeService;
 import io.github.bucket4j.Bucket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,8 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static com.weslie.portfolio.api.APIConstants.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -94,6 +97,8 @@ class AuthIntegrationTest {
     private SessionRepository<?> sessions;
     @Autowired
     private MediaAssetRepo assets;
+    @Autowired
+    private ResumeService resumeService;
 
     private String cookie;
     private String token;
@@ -604,6 +609,100 @@ class AuthIntegrationTest {
             assertError(get(path), 403, "FORBIDDEN");
             assertError(post(path, "{}"), 403, "FORBIDDEN");
         }
+    }
+
+    @Test
+    void publishingRoutesRequireAdminAndCsrf() throws Exception {
+        var paths = List.of(PROJECT + "/1/publish", PROJECT + "/1/unpublish",
+                RESUME + "/1/activate", RESUME + "/1/deactivate");
+        refreshCsrf();
+        for (String path : paths) {
+            assertError(post(path, ""), 401, "UNAUTHORIZED");
+        }
+        signIn();
+        for (String path : paths) {
+            assertError(post(path, ""), 403, "FORBIDDEN");
+        }
+        refreshCsrf();
+        replaceRole(sessions);
+        for (String path : paths) {
+            assertError(post(path, ""), 403, "FORBIDDEN");
+        }
+    }
+
+    @Test
+    void projectPublishingValidatesReadyMediaAndDoesNotMakeStoragePublic() throws Exception {
+        signIn();
+        refreshCsrf();
+        long image = uploadImage();
+        var request = Map.<String, Object>of("title", "Publish demo", "slug", "publish-demo", "imageId", image);
+        long id = create(PROJECT, request);
+        String path = PROJECT + "/" + id;
+
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", image);
+        assertError(post(path + "/publish", ""), 409, "CONFLICT");
+        assertEquals("DRAFT", read(path).get("status").asString());
+        jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", image);
+
+        assertEquals("PUBLISHED", publication(path + "/publish").get("status").asString());
+        assertEquals("PUBLISHED", publication(path + "/publish").get("status").asString());
+        assertError(put(path, mapper.writeValueAsString(request)), 409, "CONFLICT");
+        assertError(delete(path), 409, "CONFLICT");
+        assertEquals("PRIVATE", assets.findById(image).orElseThrow().getVisibility().name());
+        assertError(send(request(PUBLIC_MEDIA + "/" + image)), 404, "NOT_FOUND");
+        assertEquals("DRAFT", publication(path + "/unpublish").get("status").asString());
+        assertEquals("DRAFT", publication(path + "/unpublish").get("status").asString());
+        change(PROJECT, id, request);
+        assertError(post(PROJECT + "/" + Long.MAX_VALUE + "/publish", ""), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void resumeActivationSwitchesAtomicallyAndPreservesPreviousOnValidationFailure() throws Exception {
+        signIn();
+        refreshCsrf();
+        long firstPdf = assertSuccessfulUpload(multipart(PDF));
+        long secondPdf = assertSuccessfulUpload(multipart(PDF));
+        long first = create(RESUME, Map.of("title", "First resume", "documentId", firstPdf));
+        long second = create(RESUME, Map.of("title", "Second resume", "documentId", secondPdf));
+
+        assertTrue(publication(RESUME + "/" + first + "/activate").get("active").asBoolean());
+        assertTrue(publication(RESUME + "/" + first + "/activate").get("active").asBoolean());
+        jdbc.update("UPDATE media_assets SET status = 'PENDING' WHERE id = ?", secondPdf);
+        assertError(post(RESUME + "/" + second + "/activate", ""), 409, "CONFLICT");
+        assertTrue(read(RESUME + "/" + first).get("active").asBoolean());
+        assertFalse(read(RESUME + "/" + second).get("active").asBoolean());
+        jdbc.update("UPDATE media_assets SET status = 'READY' WHERE id = ?", secondPdf);
+        assertTrue(publication(RESUME + "/" + second + "/activate").get("active").asBoolean());
+        assertFalse(read(RESUME + "/" + first).get("active").asBoolean());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM resumes WHERE active", Integer.class));
+        assertError(delete(RESUME + "/" + second), 409, "CONFLICT");
+        change(RESUME, first, Map.of("title", "Archived resume", "documentId", firstPdf));
+        assertEquals("PRIVATE", assets.findById(secondPdf).orElseThrow().getVisibility().name());
+        assertError(send(request(PUBLIC_MEDIA + "/" + secondPdf)), 404, "NOT_FOUND");
+        assertFalse(publication(RESUME + "/" + second + "/deactivate").get("active").asBoolean());
+        assertFalse(publication(RESUME + "/" + second + "/deactivate").get("active").asBoolean());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM resumes WHERE active", Integer.class));
+        assertError(post(RESUME + "/" + Long.MAX_VALUE + "/activate", ""), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void concurrentResumeActivationsLeaveExactlyOneActiveVersion() throws Exception {
+        signIn();
+        refreshCsrf();
+        long pdf = assertSuccessfulUpload(multipart(PDF));
+        long first = create(RESUME, Map.of("title", "First", "documentId", pdf));
+        long second = create(RESUME, Map.of("title", "Second", "documentId", pdf));
+        var a = CompletableFuture.supplyAsync(() -> resumeService.activate(first));
+        var b = CompletableFuture.supplyAsync(() -> resumeService.activate(second));
+        CompletableFuture.allOf(a, b).get(20, TimeUnit.SECONDS);
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM resumes WHERE active", Integer.class));
+    }
+
+    private JsonNode publication(String path) throws Exception {
+        var result = post(path, "");
+        assertEquals(200, result.statusCode(), result.body());
+        assertTrue(result.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        return mapper.readTree(result.body());
     }
 
     @Test

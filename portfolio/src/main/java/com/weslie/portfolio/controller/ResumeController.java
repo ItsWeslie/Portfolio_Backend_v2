@@ -40,6 +40,16 @@ public class ResumeController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.update(id, request));
     }
 
+    @PostMapping("/{id}/activate")
+    public ResponseEntity<ResumeResponse> activate(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.activate(id));
+    }
+
+    @PostMapping("/{id}/deactivate")
+    public ResponseEntity<ResumeResponse> deactivate(@PathVariable Long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.deactivate(id));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         service.delete(id);

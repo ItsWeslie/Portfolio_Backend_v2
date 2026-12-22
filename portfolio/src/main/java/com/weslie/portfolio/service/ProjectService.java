@@ -46,7 +46,7 @@ public class ProjectService {
 
     @Transactional
     public ProjectResponse update(Long id, ProjectRequest request) {
-        var item = find(id);
+        var item = findLocked(id);
         editable(item);
         apply(item, request);
         return response(repo.saveAndFlush(item));
@@ -54,10 +54,41 @@ public class ProjectService {
 
     @Transactional
     public void delete(Long id) {
-        var item = find(id);
+        var item = findLocked(id);
         editable(item);
         repo.delete(item);
         repo.flush();
+    }
+
+    @Transactional
+    public ProjectResponse publish(Long id) {
+        var item = findLocked(id);
+        if ("PUBLISHED".equals(item.getStatus())) {
+            return response(item);
+        }
+        editable(item);
+        if (item.getImage() != null) {
+            media.image(item.getImage().getId());
+        }
+        item.setStatus("PUBLISHED");
+        return response(repo.saveAndFlush(item));
+    }
+
+    @Transactional
+    public ProjectResponse unpublish(Long id) {
+        var item = findLocked(id);
+        if ("DRAFT".equals(item.getStatus())) {
+            return response(item);
+        }
+        if (!"PUBLISHED".equals(item.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "Only published projects can be unpublished");
+        }
+        item.setStatus("DRAFT");
+        return response(repo.saveAndFlush(item));
+    }
+
+    private Project findLocked(Long id) {
+        return repo.findLocked(id).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
     }
 
     private Project find(Long id) {

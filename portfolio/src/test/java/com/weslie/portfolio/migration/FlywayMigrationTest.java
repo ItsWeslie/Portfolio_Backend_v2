@@ -27,7 +27,7 @@ class FlywayMigrationTest {
     @Test
     void migrationsApplied() {
         assertEquals("portfolio_test", jdbc.queryForObject("SELECT current_database()", String.class));
-        assertEquals(List.of("1", "2", "3", "4"), jdbc.queryForList(
+        assertEquals(List.of("1", "2", "3", "4", "5"), jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank",
                 String.class));
         assertEquals(0, flyway.info().pending().length);

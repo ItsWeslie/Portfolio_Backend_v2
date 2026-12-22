@@ -41,7 +41,7 @@ public class ResumeService {
 
     @Transactional
     public ResumeResponse update(Long id, ResumeRequest request) {
-        var item = find(id);
+        var item = findLocked(id);
         editable(item);
         apply(item, request);
         return response(repo.saveAndFlush(item));
@@ -49,10 +49,44 @@ public class ResumeService {
 
     @Transactional
     public void delete(Long id) {
-        var item = find(id);
+        var item = findLocked(id);
         editable(item);
         repo.delete(item);
         repo.flush();
+    }
+
+    @Transactional
+    public ResumeResponse activate(Long id) {
+        var versions = repo.lockAll();
+        var item = versions.stream().filter(version -> version.getId().equals(id)).findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
+        media.resume(item.getDocument().getId());
+        // Clear the previous active version before setting the next one. Both
+        // changes commit together, with a unique index as the final safeguard.
+        for (var version : versions) {
+            if (version.isActive() && !version.getId().equals(id)) {
+                version.setActive(false);
+            }
+        }
+        repo.flush();
+        if (!item.isActive()) {
+            item.setActive(true);
+        }
+        return response(repo.saveAndFlush(item));
+    }
+
+    @Transactional
+    public ResumeResponse deactivate(Long id) {
+        var item = findLocked(id);
+        if (item.isActive()) {
+            item.setActive(false);
+            return response(repo.saveAndFlush(item));
+        }
+        return response(item);
+    }
+
+    private Resume findLocked(Long id) {
+        return repo.findLocked(id).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
     }
 
     private Resume find(Long id) {
