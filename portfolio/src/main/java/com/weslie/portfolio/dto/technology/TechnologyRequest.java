@@ -10,5 +10,10 @@ public record TechnologyRequest(
         @NotBlank @Size(max = 150) String name,
         @NotNull @Positive Long categoryId,
         @Size(max = 150) String iconKey,
-        @Min(0) int displayOrder
-) {}
+        @Min(0) Integer displayOrder
+) {
+
+    public TechnologyRequest {
+        displayOrder = displayOrder == null ? 0 : displayOrder;
+    }
+}

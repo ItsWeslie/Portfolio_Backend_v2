@@ -11,5 +11,10 @@ public record SocialLinkRequest(
         @NotNull @Positive Long profileId,
         @NotBlank @Size(max = 80) String platform,
         @NotBlank @ValidUrl @Size(max = 2048) String url,
-        @Min(0) int displayOrder
-) {}
+        @Min(0) Integer displayOrder
+) {
+
+    public SocialLinkRequest {
+        displayOrder = displayOrder == null ? 0 : displayOrder;
+    }
+}

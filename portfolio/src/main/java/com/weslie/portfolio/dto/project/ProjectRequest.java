@@ -16,6 +16,11 @@ public record ProjectRequest(
         @ValidUrl @Size(max = 2048) String githubUrl,
         @ValidUrl @Size(max = 2048) String liveUrl,
         @Positive Long imageId,
-        @Min(0) int displayOrder,
+        @Min(0) Integer displayOrder,
         @Size(max = 100) Set<@NotNull @Positive Long> technologyIds
-) {}
+) {
+
+    public ProjectRequest {
+        displayOrder = displayOrder == null ? 0 : displayOrder;
+    }
+}

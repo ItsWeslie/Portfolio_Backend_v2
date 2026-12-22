@@ -10,5 +10,10 @@ public record ExperienceRequest(
         LocalDate startDate,
         LocalDate endDate,
         @Size(max = 20000) String description,
-        boolean currentJob
-) {}
+        Boolean currentJob
+) {
+
+    public ExperienceRequest {
+        currentJob = Boolean.TRUE.equals(currentJob);
+    }
+}

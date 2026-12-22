@@ -6,5 +6,10 @@ import jakarta.validation.constraints.Size;
 
 public record TechnologyCategoryRequest(
         @NotBlank @Size(max = 150) String name,
-        @Min(0) int displayOrder
-) {}
+        @Min(0) Integer displayOrder
+) {
+
+    public TechnologyCategoryRequest {
+        displayOrder = displayOrder == null ? 0 : displayOrder;
+    }
+}
