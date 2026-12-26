@@ -6,6 +6,10 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 public record ResumeRequest(
-        @NotBlank @Size(max = 150) String title,
-        @NotNull @Positive Long documentId
+        @NotBlank
+        @Size(max = 150)
+        String title,
+        @NotNull
+        @Positive
+        Long documentId
 ) {}

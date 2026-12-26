@@ -41,10 +41,10 @@ public class AdminBootstrap implements ApplicationRunner {
         }
 
         LoginRequest credentials = new LoginRequest(email, password);
-        if (!validator.validate(credentials).isEmpty() || password.length() < 15
+        if (!validator.validate(credentials).isEmpty() || password.length() < 12
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalStateException("Provide a valid bootstrap email and a password of at least "
-                    + "15 characters and at most 72 UTF-8 bytes");
+                    + "12 characters and at most 72 UTF-8 bytes");
         }
 
         admins.save(Admin.builder()

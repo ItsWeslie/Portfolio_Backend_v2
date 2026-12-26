@@ -7,10 +7,16 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 public record TechnologyRequest(
-        @NotBlank @Size(max = 150) String name,
-        @NotNull @Positive Long categoryId,
-        @Size(max = 150) String iconKey,
-        @Min(0) Integer displayOrder
+        @NotBlank
+        @Size(max = 150)
+        String name,
+        @NotNull
+        @Positive
+        Long categoryId,
+        @Size(max = 150)
+        String iconKey,
+        @Min(0)
+        Integer displayOrder
 ) {
 
     public TechnologyRequest {

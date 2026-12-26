@@ -39,10 +39,19 @@ public class BlobService {
     }
 
     UploadedFile upload(PreparedUpload prepared) {
+
         var metadata = prepared.metadata();
-        storage.upload(prepared.key(), prepared.content(), metadata.contentType());
-        return new UploadedFile(prepared.key().toString(), metadata.fileName(),
-                metadata.contentType().toString(), metadata.fileSize());
+
+        storage.upload(
+                prepared.key(),
+                prepared.content(),
+                metadata.contentType());
+
+        return new UploadedFile(
+                prepared.key().toString(),
+                metadata.fileName(),
+                metadata.contentType().toString(),
+                metadata.fileSize());
     }
 
     record PreparedUpload(UUID key, FileValidator.Metadata metadata, Resource content) {}
@@ -52,14 +61,18 @@ public class BlobService {
     }
 
     public DownloadedFile download(String objectKey, String fileName, String contentType, long fileSize) {
+
         var metadata = fileValidator.stored(fileName, contentType, fileSize);
         UUID storageKey = key(objectKey);
 
         // Files are small. Buffer only the validated size so storage failures can return JSON
         // before any binary response is committed.
         ByteBuffer buffer = ByteBuffer.allocate((int) metadata.fileSize());
+
         try {
+
             storage.download(storageKey, new OutputStream() {
+
                 @Override
                 public void write(int value) {
                     buffer.put((byte) value);
@@ -70,6 +83,7 @@ public class BlobService {
                     buffer.put(bytes, offset, length);
                 }
             });
+
         } catch (BufferOverflowException ex) {
             throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
         }
@@ -77,7 +91,9 @@ public class BlobService {
         if (buffer.hasRemaining()) {
             throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
         }
+
         fileValidator.checkStoredContent(metadata, buffer.array());
+
         return new DownloadedFile(metadata.fileName(), metadata.contentType(), buffer.array());
     }
 

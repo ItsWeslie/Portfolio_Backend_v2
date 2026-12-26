@@ -29,7 +29,8 @@ public class BlobConfig {
 
         @Bean
         HttpClient blobHttpClient() {
-            return HttpClient.newBuilder()
+            return HttpClient
+                    .newBuilder()
                     .connectTimeout(Duration.ofSeconds(5))
                     .followRedirects(HttpClient.Redirect.NEVER)
                     .build();

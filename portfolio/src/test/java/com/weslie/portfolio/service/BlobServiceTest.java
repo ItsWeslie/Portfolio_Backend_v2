@@ -1,9 +1,10 @@
 package com.weslie.portfolio.service;
 
-import com.weslie.portfolio.controller.MediaController;
+import com.weslie.portfolio.controller.dashboard.MediaController;
 import com.weslie.portfolio.exception.ApiException;
 import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.exception.GlobalExceptionHandler;
+import com.weslie.portfolio.service.dashboard.MediaDeletionService;
 import com.weslie.portfolio.strategy.StorageStrategy;
 import com.weslie.portfolio.strategy.VercelBlobStrategy;
 import com.weslie.portfolio.validation.FileValidator;

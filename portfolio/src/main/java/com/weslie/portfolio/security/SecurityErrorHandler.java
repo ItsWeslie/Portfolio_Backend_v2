@@ -24,23 +24,35 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
     private final ObjectMapper mapper;
 
     @Override
-    public void commence(HttpServletRequest request, HttpServletResponse response,
+    public void commence(HttpServletRequest request,
+                         HttpServletResponse response,
                          AuthenticationException exception) throws IOException {
         write(request, response, ErrorCode.UNAUTHORIZED);
     }
 
     @Override
-    public void handle(HttpServletRequest request, HttpServletResponse response,
+    public void handle(HttpServletRequest request,
+                       HttpServletResponse response,
                        AccessDeniedException exception) throws IOException {
         write(request, response, ErrorCode.FORBIDDEN);
     }
 
-    private void write(HttpServletRequest request, HttpServletResponse response, ErrorCode code)
-            throws IOException {
+    private void write(HttpServletRequest request,
+                       HttpServletResponse response,
+                       ErrorCode code) throws IOException {
+
         String requestId = (String) request.getAttribute(RequestIdFilter.ATTRIBUTE);
-        ApiError error = new ApiError(code.status().value(), code.name(), code.message(), List.of(), requestId);
+
+        ApiError error = new ApiError(
+                code.status().value(),
+                code.name(),
+                code.message(),
+                List.of(),
+                requestId);
+
         response.setStatus(error.status());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.getOutputStream().write(mapper.writeValueAsBytes(error));
+
     }
 }

@@ -10,14 +10,27 @@ import jakarta.validation.constraints.Size;
 import java.util.Set;
 
 public record ProjectRequest(
-        @NotBlank @Size(max = 150) String title,
-        @NotBlank @Size(max = 150) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*", message = "Use lowercase letters, numbers and hyphens") String slug,
-        @Size(max = 20000) String description,
-        @ValidUrl @Size(max = 2048) String githubUrl,
-        @ValidUrl @Size(max = 2048) String liveUrl,
-        @Positive Long imageId,
-        @Min(0) Integer displayOrder,
-        @Size(max = 100) Set<@NotNull @Positive Long> technologyIds
+        @NotBlank
+        @Size(max = 150)
+        String title,
+        @NotBlank
+        @Size(max = 150)
+        @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*", message = "Use lowercase letters, numbers and hyphens")
+        String slug,
+        @Size(max = 20000)
+        String description,
+        @ValidUrl
+        @Size(max = 2048)
+        String githubUrl,
+        @ValidUrl
+        @Size(max = 2048)
+        String liveUrl,
+        @Positive
+        Long imageId,
+        @Min(0)
+        Integer displayOrder,
+        @Size(max = 100)
+        Set<@NotNull @Positive Long> technologyIds
 ) {
 
     public ProjectRequest {

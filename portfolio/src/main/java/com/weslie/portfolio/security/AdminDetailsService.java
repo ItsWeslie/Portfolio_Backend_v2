@@ -21,7 +21,8 @@ public class AdminDetailsService implements UserDetailsService {
                 .filter(Admin::isEnabled)
                 .orElseThrow(() -> new UsernameNotFoundException("Admin unavailable"));
 
-        return User.withUsername(admin.getEmail())
+        return User
+                .withUsername(admin.getEmail())
                 .password(admin.getPasswordHash())
                 .roles("ADMIN")
                 .build();

@@ -30,4 +30,24 @@ public final class APIConstants {
     public static final String SOCIAL_LINK = ADMIN + "/social-links";
     public static final String EXPERIENCE = ADMIN + "/experiences";
     public static final String RESUME = ADMIN + "/resumes";
+
+    public static final class Media {
+        public static final String UPLOAD = APIConstants.MEDIA + "/uploads";
+        public static final String STORAGE_CHECK = APIConstants.MEDIA+ "/storage/check";
+        public static final String GET_FILE_BY_ID = APIConstants.MEDIA+ "/{id}";
+        public static final String DOWNLOAD_FILE_BY_ID = APIConstants.MEDIA+ "/{id}/download";
+        public static final String DELETE_FILE_BY_ID = APIConstants.MEDIA+ "/{id}";
+        public static final String CLEANUP = APIConstants.MEDIA + "/cleanup";
+    }
+
+    public static final class Project {
+        public static final String PUBLISH = "/{id}/publish";
+        public static final String UNPUBLISH = "/{id}/unpublish";
+    }
+
+    public static final class Resume {
+        public static final String GET_RESUME_BY_ID = "/{id}";
+        public static final String ACTIVATE_RESUME_BY_ID = "/{id}/activate";
+        public static final String DEACTIVATE_RESUME_BY_ID = "/{id}/deactivate";
+    }
 }

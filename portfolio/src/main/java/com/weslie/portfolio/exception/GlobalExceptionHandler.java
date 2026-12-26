@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
@@ -38,8 +39,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<Object> handleBusiness(ApiException ex, WebRequest request) {
-        return respond(ex, ex.code().status(), ex.code().name(), ex.getMessage(),
-                List.of(), new HttpHeaders(), request);
+        return respond(ex,
+                ex.code().status(),
+                ex.code().name(),
+                ex.getMessage(),
+                List.of(),
+                new HttpHeaders(),
+                request);
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
@@ -58,13 +64,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<Object> handleIntegrity(DataIntegrityViolationException ex, WebRequest request) {
         if (ex.getMostSpecificCause() instanceof SQLException sql) {
             if ("23505".equals(sql.getSQLState()) || "23503".equals(sql.getSQLState())) {
-                return respond(ex, HttpStatus.CONFLICT, "CONFLICT",
+                return respond(
+                        ex,
+                        HttpStatus.CONFLICT,
+                        "CONFLICT",
                         "Duplicate value or conflicting resource reference",
-                        List.of(), new HttpHeaders(), request);
+                        List.of(),
+                        new HttpHeaders(),
+                        request);
             }
-            if ("23514".equals(sql.getSQLState())) {
-                return respond(ex, HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Invalid resource values",
-                        List.of(), new HttpHeaders(), request);
+            if ("23514".equals(sql.getSQLState()))
+            {
+                return respond(
+                        ex,
+                        HttpStatus.BAD_REQUEST,
+                        "BAD_REQUEST",
+                        "Invalid resource values",
+                        List.of(),
+                        new HttpHeaders(),
+                        request);
             }
         }
         return handleUnexpected(ex, request);
@@ -119,45 +137,101 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 }
             }
             validation.getCrossParameterValidationResults().forEach(error ->
-                    errors.add(new ValidationError("_global", safeMessage(error.getDefaultMessage()))));
-            return respond(ex, status, "VALIDATION_FAILED", "Request validation failed", errors, headers, request);
+                    errors.add(
+                            new ValidationError("_global",
+                                    safeMessage(error.getDefaultMessage()))));
+            return respond(
+                    ex,
+                    status,
+                    "VALIDATION_FAILED",
+                    "Request validation failed",
+                    errors,
+                    headers,
+                    request);
         }
 
         if (ex instanceof HttpMessageNotReadableException) {
-            return respond(ex, status, "MALFORMED_JSON", "Request body is missing or invalid",
-                    List.of(), headers, request);
+            return respond(
+                    ex,
+                    status,
+                    "MALFORMED_JSON",
+                    "Request body is missing or invalid",
+                    List.of(),
+                    headers,
+                    request);
         }
 
         if (ex instanceof MissingServletRequestPartException missing) {
-            return respond(ex, status, "MISSING_PART", "Required multipart field is missing",
-                    List.of(new ValidationError(missing.getRequestPartName(), "Required")), headers, request);
+            return respond(
+                    ex,
+                    status,
+                    "MISSING_PART",
+                    "Required multipart field is missing",
+                    List.of(
+                            new ValidationError(
+                                    missing.getRequestPartName(),
+                                    "Required")),
+                    headers,
+                    request);
         }
 
         if (ex instanceof MissingServletRequestParameterException missing) {
-            return respond(ex, status, "MISSING_PARAMETER", "Required request parameter is missing",
-                    List.of(new ValidationError(missing.getParameterName(), "Required")),
-                    headers, request);
+            return respond(
+                    ex,
+                    status,
+                    "MISSING_PARAMETER",
+                    "Required request parameter is missing",
+                    List.of(
+                            new ValidationError(
+                                    missing.getParameterName(),
+                                    "Required")),
+                    headers,
+                    request);
         }
 
         if (ex instanceof TypeMismatchException mismatch) {
-            String field = mismatch.getPropertyName() != null ? mismatch.getPropertyName() : "_request";
-            if (ex instanceof org.springframework.web.method.annotation.MethodArgumentTypeMismatchException parameter) {
+
+            String field = mismatch
+                    .getPropertyName() != null ? mismatch.getPropertyName() : "_request";
+
+            if (ex instanceof MethodArgumentTypeMismatchException parameter) {
                 field = parameter.getName();
             }
-            return respond(ex, status, "TYPE_MISMATCH", "Request parameter has an invalid type",
-                    List.of(new ValidationError(field, "Invalid value type")), headers, request);
+            return respond(
+                    ex,
+                    status,
+                    "TYPE_MISMATCH",
+                    "Request parameter has an invalid type",
+                    List.of(
+                            new ValidationError(
+                                    field,
+                                    "Invalid value type")),
+                    headers,
+                    request);
         }
 
-        return respond(ex, status, statusCode(status), clientMessage(status),
-                List.of(), headers, request);
+        return respond(
+                ex,
+                status,
+                statusCode(status),
+                clientMessage(status),
+                List.of(),
+                headers,
+                request);
     }
 
     private static List<ValidationError> bindingErrors(Errors errors) {
         List<ValidationError> details = new ArrayList<>();
-        errors.getFieldErrors().forEach(error -> details.add(new ValidationError(error.getField(),
+
+        errors.getFieldErrors()
+                .forEach(error -> details.add(
+                        new ValidationError(error.getField(),
                 error.isBindingFailure() ? "Invalid value type" : safeMessage(error.getDefaultMessage()))));
-        errors.getGlobalErrors().forEach(error ->
+
+        errors.getGlobalErrors()
+                .forEach(error ->
                 details.add(new ValidationError("_global", safeMessage(error.getDefaultMessage()))));
+
         return details;
     }
 
@@ -187,11 +261,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         };
     }
 
-    private ResponseEntity<Object> respond(Exception ex, HttpStatusCode status, String code, String message,
-                                           List<ValidationError> errors, HttpHeaders headers, WebRequest request) {
-        Object current = request.getAttribute(RequestIdFilter.ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+    private ResponseEntity<Object> respond(Exception ex,
+                                           HttpStatusCode status,
+                                           String code, String message,
+                                           List<ValidationError> errors,
+                                           HttpHeaders headers, WebRequest request) {
+
+        Object current = request.getAttribute(
+                RequestIdFilter.ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+
         String requestId = current instanceof String id ? id : UUID.randomUUID().toString();
-        request.setAttribute(RequestIdFilter.ATTRIBUTE, requestId, RequestAttributes.SCOPE_REQUEST);
+
+        request.setAttribute(
+                RequestIdFilter.ATTRIBUTE, requestId, RequestAttributes.SCOPE_REQUEST);
 
         if (status.is5xxServerError()) {
             // Log correlation and exception type without leaking database details or request contents.
@@ -203,8 +285,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         responseHeaders.putAll(headers);
         responseHeaders.set(RequestIdFilter.HEADER, requestId);
         responseHeaders.setContentType(MediaType.APPLICATION_JSON);
-        return super.handleExceptionInternal(ex,
-                new ApiError(status.value(), code, message, errors, requestId),
-                responseHeaders, status, request);
+
+        return super.handleExceptionInternal(
+                ex,
+                new ApiError(
+                        status.value(),
+                        code,
+                        message,
+                        errors,
+                        requestId),
+                responseHeaders,
+                status,
+                request);
     }
 }

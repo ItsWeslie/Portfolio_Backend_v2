@@ -13,11 +13,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
@@ -32,9 +37,12 @@ public class MediaService {
     // Commit the pending record before external I/O. Each repository write has its own transaction.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public MediaResponse upload(MultipartFile file) {
+
         var prepared = blobs.prepare(file);
         var metadata = prepared.metadata();
-        MediaAsset asset = assets.saveAndFlush(MediaAsset.builder()
+
+        MediaAsset asset = assets.saveAndFlush(MediaAsset
+                .builder()
                 .objectKey(prepared.key().toString())
                 .fileName(metadata.fileName())
                 .contentType(metadata.contentType().toString())
@@ -47,6 +55,7 @@ public class MediaService {
             blobs.upload(prepared);
 
             Instant updatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
             if (assets.transition(asset.getId(), MediaStatus.PENDING, MediaStatus.READY, updatedAt) != 1) {
                 throw new ApiException(ErrorCode.CONFLICT, "Upload is no longer pending");
             }
@@ -64,8 +73,16 @@ public class MediaService {
             throw new ApiException(ErrorCode.BAD_REQUEST, "Invalid page or size (size must be between 1 and 100)");
         }
         var result = assets.findAll(PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id")));
-        return new MediaPageResponse(result.getContent().stream().map(this::toResponse).toList(),
-                result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
+
+        return new MediaPageResponse(
+                result.getContent()
+                        .stream()
+                        .map(this::toResponse)
+                        .toList(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages());
     }
 
     public MediaResponse get(Long id) {
@@ -91,7 +108,11 @@ public class MediaService {
     }
 
     private DownloadedFile download(MediaAsset asset) {
-        return blobs.download(asset.getObjectKey(), asset.getFileName(), asset.getContentType(), asset.getFileSize());
+        return blobs.download(
+                asset.getObjectKey(),
+                asset.getFileName(),
+                asset.getContentType(),
+                asset.getFileSize());
     }
 
     private void markFailed(Long id) {
@@ -106,8 +127,27 @@ public class MediaService {
     }
 
     private MediaResponse toResponse(MediaAsset asset) {
-        return new MediaResponse(asset.getId(), asset.getFileName(), asset.getContentType(),
-                asset.getFileSize(), asset.getStatus(), asset.getVisibility(),
-                asset.getCreatedAt(), asset.getUpdatedAt());
+        return new MediaResponse(
+                asset.getId(),
+                asset.getFileName(),
+                asset.getContentType(),
+                asset.getFileSize(),
+                asset.getStatus(),
+                asset.getVisibility(),
+                asset.getCreatedAt(),
+                asset.getUpdatedAt());
+    }
+
+    public ResponseEntity<byte[]> file(DownloadedFile file, boolean inline) {
+        var disposition = (inline ? ContentDisposition.inline() : ContentDisposition.attachment())
+                .filename(file.fileName(), StandardCharsets.UTF_8).build();
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(file.contentType())
+                .contentLength(file.content().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(file.content());
     }
 }

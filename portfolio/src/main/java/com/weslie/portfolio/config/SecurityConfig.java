@@ -34,6 +34,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 
 import static com.weslie.portfolio.api.APIConstants.*;
 import static org.springframework.http.HttpMethod.GET;
@@ -48,22 +49,28 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain security(HttpSecurity http, SecurityErrorHandler errors, AdminRepo admins,
                                  SecurityContextRepository contexts, CsrfTokenRepository tokens,
-                                 UrlBasedCorsConfigurationSource corsSource) throws Exception {
+                                 UrlBasedCorsConfigurationSource corsSource) {
         var publicChat = pathPattern(POST, WESMIND + "/chat");
 
         return http
                 .cors(cors -> cors.configurationSource(corsSource))
-                .csrf(csrf -> csrf.csrfTokenRepository(tokens).ignoringRequestMatchers(publicChat))
-                .securityContext(context -> context.securityContextRepository(contexts))
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(tokens)
+                        .ignoringRequestMatchers(publicChat))
+                .securityContext(context -> context
+                        .securityContextRepository(contexts))
                 .requestCache(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                .exceptionHandling(ex -> ex.authenticationEntryPoint(errors).accessDeniedHandler(errors))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(errors)
+                        .accessDeniedHandler(errors))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(GET, "/actuator/health", PORTFOLIO, PUBLIC_PROJECT + "/{slug}",
-                                PUBLIC_MEDIA + "/{id}", LEGACY_PUBLIC_MEDIA + "/{id}", AUTH + "/csrf").permitAll()
+                                PUBLIC_MEDIA + "/{id}", LEGACY_PUBLIC_MEDIA + "/{id}", AUTH + "/csrf")
+                        .permitAll()
                         .requestMatchers(GET, PUBLIC_API + "/profile", PUBLIC_API + "/projects",
                                 PUBLIC_API + "/projects/{slug}", PUBLIC_API + "/technologies",
                                 PUBLIC_API + "/certifications", PUBLIC_API + "/experiences",
@@ -78,8 +85,10 @@ public class SecurityConfig {
     // A disabled or deleted administrator must also lose access through existing sessions.
     private AuthorizationManager<RequestAuthorizationContext> enabledAdmin(AdminRepo admins) {
         return (authentication, context) -> {
-            boolean enabled = admins.existsByEmailAndEnabledTrue(authentication.get().getName());
+            boolean enabled = admins.existsByEmailAndEnabledTrue(Objects
+                    .requireNonNull(authentication.get()).getName());
             if (!enabled) {
+                assert context != null;
                 var session = context.getRequest().getSession(false);
                 if (session != null) {
                     session.invalidate();
@@ -123,8 +132,11 @@ public class SecurityConfig {
         return Caffeine.newBuilder()
                 .maximumSize(10_000)
                 .expireAfterAccess(Duration.ofMinutes(5))
-                .build(ip -> Bucket.builder()
-                        .addLimit(limit -> limit.capacity(5).refillIntervally(5, Duration.ofMinutes(1)))
+                .build(ip -> Bucket
+                        .builder()
+                        .addLimit(limit -> limit
+                                .capacity(5)
+                                .refillIntervally(5, Duration.ofMinutes(1)))
                         .build());
     }
 

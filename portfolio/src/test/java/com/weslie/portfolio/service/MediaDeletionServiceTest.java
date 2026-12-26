@@ -5,6 +5,7 @@ import com.weslie.portfolio.exception.ErrorCode;
 import com.weslie.portfolio.model.MediaDeletion;
 import com.weslie.portfolio.repository.MediaAssetRepo;
 import com.weslie.portfolio.repository.MediaDeletionRepo;
+import com.weslie.portfolio.service.dashboard.MediaDeletionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 

@@ -59,7 +59,7 @@ public class FileValidator {
 
         try (var input = file.getInputStream()) {
             byte[] header = input.readNBytes(HEADER_BYTES);
-            if (header.length != Math.min(file.getSize(), HEADER_BYTES) || !matches(extension, header)) {
+            if (header.length != Math.min(file.getSize(), HEADER_BYTES) || isMatch(extension, header)) {
                 throw new ApiException(ErrorCode.INVALID_FILE, "File content does not match its extension");
             }
         } catch (IOException ex) {
@@ -90,7 +90,7 @@ public class FileValidator {
     public void checkStoredContent(Metadata metadata, byte[] content) {
         String extension = metadata.fileName().substring(metadata.fileName().lastIndexOf('.') + 1);
         if (content.length != metadata.fileSize()
-                || !matches(extension, Arrays.copyOf(content, Math.min(content.length, HEADER_BYTES)))) {
+                || isMatch(extension, Arrays.copyOf(content, Math.min(content.length, HEADER_BYTES)))) {
             throw new ApiException(ErrorCode.STORAGE_INVALID_RESPONSE);
         }
     }
@@ -136,8 +136,8 @@ public class FileValidator {
         throw new ApiException(ErrorCode.UNSUPPORTED_FILE_TYPE);
     }
 
-    private boolean matches(String extension, byte[] header) {
-        return switch (extension) {
+    private boolean isMatch(String extension, byte[] header) {
+        return !switch (extension) {
             case "jpg", "jpeg" -> header.length >= 4 && has(header, 0, JPEG);
             case "png" -> header.length >= 20 && has(header, 0, PNG)
                     && has(header, 12, ascii("IHDR"));
@@ -157,7 +157,14 @@ public class FileValidator {
 
     private boolean has(byte[] header, int offset, byte[] signature) {
         return header.length >= offset + signature.length
-                && Arrays.equals(header, offset, offset + signature.length, signature, 0, signature.length);
+                && Arrays
+                .equals(
+                        header,
+                        offset,
+                        offset + signature.length,
+                        signature,
+                        0,
+                        signature.length);
     }
 
     private byte[] ascii(String text) {

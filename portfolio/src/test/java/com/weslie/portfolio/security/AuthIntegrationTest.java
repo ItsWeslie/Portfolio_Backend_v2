@@ -7,7 +7,7 @@ import com.weslie.portfolio.config.TestContainerConfig;
 import com.weslie.portfolio.enums.MediaStatus;
 import com.weslie.portfolio.enums.MediaVisibility;
 import com.weslie.portfolio.repository.MediaAssetRepo;
-import com.weslie.portfolio.service.ResumeService;
+import com.weslie.portfolio.service.dashboard.ResumeService;
 import io.github.bucket4j.Bucket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
