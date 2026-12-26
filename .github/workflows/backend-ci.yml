@@ -39,6 +39,9 @@ jobs:
       - name: Build and test
         run: mvn -B -ntp clean verify
 
+      - name: Build deployment image
+        run: docker build --tag portfolio-backend:ci .
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
