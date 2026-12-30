@@ -61,6 +61,8 @@ public class MediaService {
             }
             asset.setStatus(MediaStatus.READY);
             asset.setUpdatedAt(updatedAt);
+            log.info("Media upload completed mediaId={} sizeBytes={} contentType={}",
+                    asset.getId(), metadata.fileSize(), metadata.contentType());
             return toResponse(asset);
         } catch (RuntimeException ex) {
             markFailed(asset.getId());
