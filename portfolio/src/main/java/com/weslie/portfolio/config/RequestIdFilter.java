@@ -44,8 +44,8 @@ public class RequestIdFilter extends OncePerRequestFilter {
             completed = true;
         } catch (IOException | ServletException | RuntimeException ex) {
             long durationMs = elapsedMillis(startedAt);
-            log.error("HTTP request processing aborted method={} path={} durationMs={}",
-                    method, path, durationMs, ex);
+            log.error("HTTP request processing aborted method={} path={} durationMs={} exception={}",
+                    method, path, durationMs, ex.getClass().getName(), SafeLogThrowable.redact(ex));
             throw ex;
         } finally {
             if (completed) {
