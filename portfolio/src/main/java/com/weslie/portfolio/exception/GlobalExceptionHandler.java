@@ -278,7 +278,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (status.is5xxServerError()) {
             // Log correlation and exception type without leaking database details or request contents.
             log.error("Request failed: requestId={}, status={}, exception={}",
-                    requestId, status.value(), ex.getClass().getName());
+                    requestId, status.value(), ex.getClass().getName(), ex);
         }
 
         HttpHeaders responseHeaders = new HttpHeaders();

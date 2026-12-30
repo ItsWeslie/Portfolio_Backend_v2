@@ -7,6 +7,7 @@ import com.weslie.portfolio.repository.MediaAssetRepo;
 import com.weslie.portfolio.repository.MediaDeletionRepo;
 import com.weslie.portfolio.service.BlobService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class MediaDeletionService {
 
     private final BlobService blobs;
@@ -62,6 +64,7 @@ public class MediaDeletionService {
         // The generated object key is never reused, and deleting an absent object succeeds.
         blobs.delete(task.get().getObjectKey());
         deletions.finish(id);
+        log.info("Media deletion completed mediaId={}", id);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -81,7 +84,13 @@ public class MediaDeletionService {
                 items.add(new MediaCleanupResponse.Result(id, false, ex.code().name()));
             }
         }
-        return new MediaCleanupResponse(items.size(), deleted, items.size() - deleted, items);
+        int failed = items.size() - deleted;
+        if (failed > 0) {
+            log.warn("Media cleanup completed requested={} deleted={} failed={}", items.size(), deleted, failed);
+        } else {
+            log.info("Media cleanup completed requested={} deleted={} failed={}", items.size(), deleted, failed);
+        }
+        return new MediaCleanupResponse(items.size(), deleted, failed, items);
     }
 
     private Instant cutoff() {

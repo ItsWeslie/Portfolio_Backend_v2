@@ -9,6 +9,7 @@ import io.github.bucket4j.Bucket;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AccountStatusException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -26,6 +27,7 @@ import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthService {
 
     private final AuthenticationManager authenticationManager;
@@ -39,6 +41,7 @@ public class AuthService {
                                HttpServletResponse response) {
 
         if (!Objects.requireNonNull(loginBuckets.get(request.getRemoteAddr())).tryConsume(1)) {
+            log.warn("Admin login rejected reason=rate_limited");
             throw new ApiException(ErrorCode.TOO_MANY_REQUESTS);
         }
 
@@ -56,6 +59,8 @@ public class AuthService {
                                     credentials.password()));
 
         } catch (BadCredentialsException | AccountStatusException | UsernameNotFoundException ex) {
+            // Keep the event useful without recording submitted usernames or credentials.
+            log.warn("Admin login rejected reason=invalid_credentials");
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
         }
 
@@ -65,6 +70,7 @@ public class AuthService {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         contexts.saveContext(context, request, response);
+        log.info("Admin login succeeded");
 
         return me(authentication);
     }
@@ -75,5 +81,6 @@ public class AuthService {
 
     public void logout(Authentication authentication, HttpServletRequest request, HttpServletResponse response) {
         logoutHandler.logout(request, response, authentication);
+        log.info("Admin logout completed");
     }
 }
