@@ -3,6 +3,7 @@ package com.weslie.portfolio.exception;
 import com.weslie.portfolio.dto.api.ApiError;
 import com.weslie.portfolio.dto.api.ValidationError;
 import com.weslie.portfolio.config.RequestIdFilter;
+import com.weslie.portfolio.config.SafeLogThrowable;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -278,7 +279,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (status.is5xxServerError()) {
             // Log correlation and exception type without leaking database details or request contents.
             log.error("Request failed: requestId={}, status={}, exception={}",
-                    requestId, status.value(), ex.getClass().getName(), ex);
+                    requestId, status.value(), ex.getClass().getName(), SafeLogThrowable.redact(ex));
         }
 
         HttpHeaders responseHeaders = new HttpHeaders();
