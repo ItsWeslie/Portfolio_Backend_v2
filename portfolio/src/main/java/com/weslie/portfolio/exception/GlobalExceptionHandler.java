@@ -3,6 +3,7 @@ package com.weslie.portfolio.exception;
 import com.weslie.portfolio.dto.api.ApiError;
 import com.weslie.portfolio.dto.api.ValidationError;
 import com.weslie.portfolio.config.RequestIdFilter;
+import com.weslie.portfolio.config.SafeLogThrowable;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
